@@ -1,0 +1,32 @@
+# Maintainer: Marek Chromý <noreply@example.com>
+pkgname=onedrive-klient
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Samostatný OneDrive klient s moderním GUI (vlastní OAuth2 a synchronizace)'
+arch=('any')
+url='https://github.com/krovak1/onedrive-klient'
+license=('MIT')
+depends=('python' 'python-pyqt6' 'python-pyqt6-webengine')
+optdepends=('wl-clipboard: kopírování sdílených odkazů'
+            'libnotify: oznámení z menu Dolphinu'
+            'glib2: přesun smazaných souborů do koše'
+            'onedrive-klient-dolphin: overlay ikony v Dolphinu')
+source=(odcore.py odwidgets.py odpages.py onedrive-native.py onedrive-klient
+        onedrive-klient.desktop onedrive-servicemenu.desktop onedrive-klient.svg onedrive-klient.png
+        install-dolphin-plugin.sh CMakeLists.txt onedriveoverlay.cpp onedriveoverlay.json)
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -Dm755 onedrive-klient "$pkgdir/usr/bin/onedrive-klient"
+  for f in odcore.py odwidgets.py odpages.py onedrive-native.py; do
+    install -Dm644 "$f" "$pkgdir/usr/share/onedrive-klient/$f"
+  done
+  install -Dm644 onedrive-klient.desktop "$pkgdir/usr/share/applications/onedrive-klient.desktop"
+  install -Dm755 onedrive-servicemenu.desktop "$pkgdir/usr/share/kio/servicemenus/onedrive-klient.desktop"
+  install -Dm644 onedrive-klient.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/onedrive-klient.svg"
+  install -Dm644 onedrive-klient.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/onedrive-klient.png"
+  install -Dm755 install-dolphin-plugin.sh "$pkgdir/usr/share/onedrive-klient/install-dolphin-plugin.sh"
+  for f in CMakeLists.txt onedriveoverlay.cpp onedriveoverlay.json; do
+    install -Dm644 "$f" "$pkgdir/usr/share/onedrive-klient/dolphin/$f"
+  done
+}

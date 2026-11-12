@@ -1,0 +1,21 @@
+# Maintainer: Marek Chromý <noreply@example.com>
+pkgname=onedrive-klient-dolphin
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Overlay ikony stavu OneDrive v Dolphinu'
+arch=('x86_64' 'aarch64')
+url='https://github.com/krovak1/onedrive-klient'
+license=('MIT')
+depends=('onedrive-klient' 'dolphin' 'kio')
+makedepends=('cmake' 'extra-cmake-modules')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cmake -S "$pkgname-$pkgver" -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

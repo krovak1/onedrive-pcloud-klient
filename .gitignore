@@ -1,0 +1,10 @@
+# výstupy sestavení (balíčky se přikládají k vydání na GitHubu)
+dist/
+dist-win/
+build-win/
+.venv*/
+__pycache__/
+*.pyc
+*.egg-info/
+# zbytky po testech
+*.log
