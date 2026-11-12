@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OneDrive Klient
+Comment=Synchronizace OneDrive pro Linux
+Exec=python3 /usr/local/bin/onedrive-gui.py
+Icon=folder-cloud
+Categories=Network;FileTransfer;
+StartupNotify=false
