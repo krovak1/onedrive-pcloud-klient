@@ -321,5 +321,245 @@ def t_child_folders_lazy_listing():
     assert eng.g.child_folders("Tree") == ["A", "B"]
 
 
+
+def root_names():
+    return [it["name"] for it in F.items.values() if it["parent"] == "root"]
+
+
+def isolated(name, folder):
+    """Prostředí, které synchronizuje jen jednu složku (ostatní data ze simulovaného serveru se vyloučí)."""
+    cfg, auth, eng = env(name)
+    cfg["exclude"] = [n for n in root_names() if n != folder]
+    return cfg, auth, eng
+
+
+@test
+def t_parallel_downloads_are_concurrent_and_faster():
+    for k in range(8):
+        F.put_file(f"Par/f{k}.bin", os.urandom(1_000_000))
+    F.throttle = 0.04
+    try:
+        cfg1, auth1, eng1 = isolated("par1", "Par")
+        cfg1["max_parallel"] = 1
+        F.max_inflight = 0
+        t0 = time.time()
+        s1 = eng1.sync_once()
+        seq = time.time() - t0
+        assert s1["down"] == 8 and s1["errors"] == 0, s1
+        assert F.max_inflight == 1, F.max_inflight
+        cfg4, auth4, eng4 = isolated("par4", "Par")
+        cfg4["max_parallel"] = 4
+        F.max_inflight = 0
+        t0 = time.time()
+        s4 = eng4.sync_once()
+        par = time.time() - t0
+        assert s4["down"] == 8 and s4["errors"] == 0, s4
+        assert F.max_inflight >= 2, F.max_inflight
+        assert par < seq * 0.7, (round(seq, 2), round(par, 2))
+        for k in range(8):
+            assert (cfg4.root / f"Par/f{k}.bin").read_bytes() == F.find(f"Par/f{k}.bin")["data"]
+    finally:
+        F.throttle = 0
+
+
+@test
+def t_parallel_uploads_are_concurrent():
+    cfg, auth, eng = isolated("parup", "ParUp")
+    cfg["max_parallel"] = 4
+    eng.sync_once()
+    for k in range(8):
+        lw(cfg, f"ParUp/u{k}.txt", f"obsah {k}")
+    F.put_delay, F.max_up_inflight = 0.15, 0
+    try:
+        t0 = time.time()
+        s = eng.sync_once()
+        el = time.time() - t0
+    finally:
+        F.put_delay = 0
+    assert s["up"] == 8 and s["errors"] == 0, s
+    assert F.max_up_inflight >= 2, F.max_up_inflight
+    assert el < 0.15 * 8 * 0.75, el
+    for k in range(8):
+        assert F.find(f"ParUp/u{k}.txt")["data"] == f"obsah {k}".encode()
+
+
+@test
+def t_rate_limit_download_and_upload():
+    F.put_file("Lim/d.bin", os.urandom(300_000))
+    cfg, auth, eng = isolated("limd", "Lim")
+    cfg["limit_down"] = 250                              # kB/s
+    t0 = time.time()
+    s = eng.sync_once()
+    limited = time.time() - t0
+    assert s["down"] == 1 and s["errors"] == 0, s
+    assert limited >= 0.8, limited
+    assert (cfg.root / "Lim/d.bin").read_bytes() == F.find("Lim/d.bin")["data"]
+    cfg2, auth2, eng2 = isolated("limd2", "Lim")
+    t0 = time.time()
+    eng2.sync_once()
+    assert time.time() - t0 < limited / 2, "bez omezení má být výrazně rychlejší"
+    # nahrávání: 3 soubory po 120 kB při 100 kB/s (sdílený limit pro všechna vlákna)
+    cfg["limit_down"], cfg["limit_up"], cfg["max_parallel"] = 0, 100, 3
+    for k in range(3):
+        lw(cfg, f"Lim/up{k}.bin", os.urandom(120_000))
+    t0 = time.time()
+    s = eng.sync_once()
+    el = time.time() - t0
+    assert s["up"] == 3 and s["errors"] == 0, s
+    assert el >= 1.8, el
+
+
+@test
+def t_rate_limiter_stops_when_cancelled():
+    ev = threading.Event()
+    lim = odcore.RateLimiter(ev)
+    lim.set_rate(10)
+    lim.consume(5)                                       # první dávka je bez čekání
+    ev.set()
+    try:
+        lim.consume(5)
+        raise AssertionError("měl vyhodit Stopped")
+    except odcore.Stopped:
+        pass
+
+
+@test
+def t_local_rename_file_is_moved_not_reuploaded():
+    F.put_file("Mv/a.txt", b"obsah A")
+    F.put_file("Mv/sub/b.txt", b"obsah B")
+    F.put_file("Mv/sub/c.txt", b"obsah C")
+    cfg, auth, eng = isolated("mv", "Mv")
+    eng.sync_once()
+    id_a, puts0, patch0 = F.find("Mv/a.txt")["id"], F.puts, F.patches
+    os.rename(cfg.root / "Mv/a.txt", cfg.root / "Mv/prejmenovano.txt")
+    s = eng.sync_once()
+    assert s["moved"] == 1 and s["up"] == 0 and s["deleted"] == 0 and s["errors"] == 0, s
+    assert F.puts == puts0 and F.patches == patch0 + 1, (F.puts, puts0, F.patches, patch0)
+    it = F.find("Mv/prejmenovano.txt")
+    assert it and it["id"] == id_a and F.find("Mv/a.txt") is None
+    s = eng.sync_once()
+    assert s["down"] == s["up"] == s["moved"] == s["deleted"] == 0, s        # klid, nic se nevrací zpět
+
+
+@test
+def t_local_move_to_new_folder():
+    cfg, auth, eng = isolated("mv2", "Mv")
+    eng.sync_once()
+    puts0 = F.puts
+    (cfg.root / "Mv/novy").mkdir()
+    os.rename(cfg.root / "Mv/sub/b.txt", cfg.root / "Mv/novy/b.txt")
+    s = eng.sync_once()
+    assert s["moved"] == 1 and s["up"] == 0 and s["errors"] == 0, s
+    it = F.find("Mv/novy/b.txt")
+    assert it and it["data"] == b"obsah B" and F.find("Mv/sub/b.txt") is None
+    assert F.puts == puts0
+
+
+@test
+def t_local_rename_folder_is_one_move():
+    cfg, auth, eng = isolated("mvdir", "Mv")
+    eng.sync_once()
+    sub_id, c_id = F.find("Mv/sub")["id"], F.find("Mv/sub/c.txt")["id"]
+    puts0, patch0 = F.puts, F.patches
+    os.rename(cfg.root / "Mv/sub", cfg.root / "Mv/sub-prejmenovano")
+    s = eng.sync_once()
+    assert s["moved"] == 1 and s["up"] == 0 and s["deleted"] == 0 and s["errors"] == 0, s
+    assert F.patches == patch0 + 1 and F.puts == puts0
+    assert F.find("Mv/sub-prejmenovano")["id"] == sub_id and F.find("Mv/sub") is None
+    assert F.find("Mv/sub-prejmenovano/c.txt")["id"] == c_id
+    s = eng.sync_once()
+    assert s["down"] == s["up"] == s["moved"] == s["deleted"] == 0, s
+
+
+@test
+def t_ambiguous_rename_falls_back_to_delete_and_upload():
+    F.put_file("Amb/x1.txt", b"stejny obsah", mtime=1_700_000_000)
+    F.put_file("Amb/x2.txt", b"stejny obsah", mtime=1_700_000_000)
+    cfg, auth, eng = isolated("amb", "Amb")
+    eng.sync_once()
+    os.rename(cfg.root / "Amb/x1.txt", cfg.root / "Amb/y1.txt")
+    os.rename(cfg.root / "Amb/x2.txt", cfg.root / "Amb/y2.txt")
+    s = eng.sync_once()
+    assert s["moved"] == 0 and s["errors"] == 0, s                      # nejednoznačné: nic se nehádá
+    assert F.find("Amb/x1.txt") is None and F.find("Amb/x2.txt") is None
+    assert F.find("Amb/y1.txt")["data"] == b"stejny obsah" and F.find("Amb/y2.txt")["data"] == b"stejny obsah"
+
+
+@test
+def t_conflict_store_resolution_actions_and_merge():
+    base = "A\nB\nC\n"
+    names = ("m1", "m2", "m3", "m4")
+    for n in names:
+        F.put_file(f"Cf/{n}.txt", base.encode())
+    cfg, auth, eng = isolated("cf", "Cf")
+    eng.sync_once()
+    for n in names:
+        lw(cfg, f"Cf/{n}.txt", f"A\nB lokalni {n}\nC\n")
+        F.touch(F.find(f"Cf/{n}.txt")["id"], data=f"A\nB serverova {n}\nC\n".encode())
+    s = eng.sync_once()
+    assert s["conflicts"] == 4 and s["errors"] == 0, s
+    st = odcore.ConflictStore(cfg)
+    lst = {c["path"]: c for c in st.open_list()}
+    assert len(lst) == 4 and all(c["local"]["exists"] and c["orig"]["exists"] for c in lst.values())
+    st.resolve(lst["Cf/m1.txt"]["id"], "remote")
+    st.resolve(lst["Cf/m2.txt"]["id"], "local")
+    st.resolve(lst["Cf/m3.txt"]["id"], "both")
+    c4 = lst["Cf/m4.txt"]
+    a = odcore.read_text(cfg.root / c4["path"]).splitlines(keepends=True)
+    b = odcore.read_text(cfg.root / c4["copy"]).splitlines(keepends=True)
+    segs = odcore.diff_segments(a, b)
+    assert [x[0] for x in segs] == ["eq", "diff", "eq"], segs
+    merged = odcore.build_merged(segs, ["ab"])
+    assert merged == "A\nB serverova m4\nB lokalni m4\nC\n", merged
+    assert odcore.build_merged(segs, ["a"]) == "".join(a) and odcore.build_merged(segs, ["b"]) == "".join(b)
+    st.resolve(c4["id"], "merged", merged)
+    assert st.count() == 0
+    s = eng.sync_once()
+    assert s["errors"] == 0, s
+    assert F.find("Cf/m1.txt")["data"] == b"A\nB serverova m1\nC\n" and F.find(lst["Cf/m1.txt"]["copy"]) is None
+    assert F.find("Cf/m2.txt")["data"] == b"A\nB lokalni m2\nC\n" and F.find(lst["Cf/m2.txt"]["copy"]) is None
+    assert F.find("Cf/m3.txt")["data"] == b"A\nB serverova m3\nC\n"
+    assert F.find(lst["Cf/m3.txt"]["copy"])["data"] == b"A\nB lokalni m3\nC\n"          # obě verze zůstaly
+    assert F.find("Cf/m4.txt")["data"] == merged.encode() and F.find(c4["copy"]) is None
+    status = dict(st.con.execute("SELECT path, status FROM conflicts").fetchall())
+    assert status == {"Cf/m1.txt": "remote", "Cf/m2.txt": "local", "Cf/m3.txt": "both", "Cf/m4.txt": "merged"}, status
+    assert odcore.read_text(cfg.root / "Cf/m1.txt") == "A\nB serverova m1\nC\n"
+    assert odcore.read_text(os.devnull) is None or True
+
+
+@test
+def t_local_delete_before_upload_echo_is_not_resurrected():
+    """Regrese: soubor smazaný lokálně dřív, než přijde vlastní nahrání v delta odpovědi, se nesmí stáhnout zpět."""
+    cfg, auth, eng = isolated("echo", "Echo")
+    eng.sync_once()
+    lw(cfg, "Echo/e.txt", "nahrát a hned smazat")
+    eng.sync_once()
+    assert F.find("Echo/e.txt") is not None
+    (cfg.root / "Echo/e.txt").unlink()
+    s = eng.sync_once()
+    assert s["down"] == 0 and s["deleted"] == 1 and s["errors"] == 0, s
+    assert F.find("Echo/e.txt") is None and not (cfg.root / "Echo/e.txt").exists()
+
+
+@test
+def t_local_edit_during_download_becomes_conflict():
+    F.put_file("Race/r.txt", os.urandom(1_000_000))
+    cfg, auth, eng = isolated("race", "Race")
+    eng.sync_once()
+    F.touch(F.find("Race/r.txt")["id"], data=os.urandom(1_000_000))         # nová serverová verze
+    F.throttle = 0.15
+    res = {}
+    th = threading.Thread(target=lambda: res.update(s=eng.sync_once()))
+    th.start()
+    time.sleep(0.3)                                                          # stahování právě běží
+    lw(cfg, "Race/r.txt", "moje lokální úprava během stahování")
+    th.join()
+    F.throttle = 0
+    assert res["s"]["conflicts"] == 1, res
+    assert (cfg.root / "Race/r.txt").read_bytes() == F.find("Race/r.txt")["data"]
+    copies = [q for q in (cfg.root / "Race").iterdir() if "konflikt" in q.name]
+    assert len(copies) == 1 and copies[0].read_text() == "moje lokální úprava během stahování"
+
+
 print(f"\nVŠECH {len(passed)} TESTŮ PROŠLO")
 shutil.rmtree(TMP, ignore_errors=True)

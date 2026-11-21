@@ -13,11 +13,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QProcess, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices, QGuiApplication
+from PyQt6.QtGui import QColor, QDesktopServices, QGuiApplication, QTextFormat
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame,
-                             QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu,
-                             QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
-                             QSpinBox, QStackedWidget, QTableView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                             QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                             QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy,
+                             QSpinBox, QStackedWidget, QTableView, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 try:    # musí se importovat dřív než vznikne QApplication
     from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
@@ -27,12 +27,13 @@ except ImportError:
     HAVE_WEB = False
 
 import odwidgets as W
-from odcore import SCHEMA
+from odcore import SCHEMA, build_merged, diff_segments, read_text
 from odwidgets import (BarChart, C, Card, Donut, Dot, IconLabel, RoundIcon, StatusRing, Toggle, hline, icon,
                        kind_style, label)
 
 APP = "OneDrive Klient"
-VERSION = "3.2.0"
+VERSION = "3.3.0"
+PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
          "offline": "Žádné připojení", "error": "Vyžaduje pozornost", "noauth": "Nepřihlášeno"}
@@ -57,6 +58,10 @@ def fmt_eta(sec):
     if sec < 3600:
         return f"{int(sec // 60)} min"
     return f"{int(sec // 3600)} h {int(sec % 3600 // 60)} min"
+
+
+def plural(n, one, few, many):
+    return one if n == 1 else few if 2 <= n <= 4 else many
 
 
 def stamp(ts):
@@ -419,11 +424,25 @@ class DashboardPage(Page):
         self.allow_btn = QPushButton("Povolit mazání")
         self.allow_btn.clicked.connect(ctl.allow_mass)
         logs = QPushButton("Zobrazit logy")
-        logs.clicked.connect(lambda: go(3))
+        logs.clicked.connect(lambda: go(PG_LOGS))
         bl.addWidget(self.allow_btn)
         bl.addWidget(logs)
         self.banner.setVisible(False)
         lay.addWidget(self.banner)
+
+        self.cbanner = QFrame()                                   # čekající konflikty
+        self.cbanner.setObjectName("bannerw")
+        cl = QHBoxLayout(self.cbanner)
+        cl.setContentsMargins(14, 10, 14, 10)
+        cl.addWidget(IconLabel("warn", "warn", 20))
+        self.cbanner_text = ElideLabel("", None, Qt.TextElideMode.ElideRight)
+        cl.addWidget(self.cbanner_text, 1)
+        cb = QPushButton("Vyřešit konflikty")
+        cb.setObjectName("primary")
+        cb.clicked.connect(lambda: go(PG_CONF))
+        cl.addWidget(cb)
+        self.cbanner.setVisible(False)
+        lay.addWidget(self.cbanner)
 
         # hlavní karta
         hero = Card()
@@ -512,7 +531,7 @@ class DashboardPage(Page):
         rh.addWidget(label("Poslední změny", "h2"), 1)
         allb = QPushButton("Zobrazit vše")
         allb.setObjectName("ghost")
-        allb.clicked.connect(lambda: go(2))
+        allb.clicked.connect(lambda: go(PG_HIST))
         rh.addWidget(allb)
         rc.lay.addLayout(rh)
         self.recent = QVBoxLayout()
@@ -538,6 +557,8 @@ class DashboardPage(Page):
         ctl.quota.connect(self.on_quota)
         ctl.account_changed.connect(lambda n: self.account.setText(n))
         ctl.alert_changed.connect(self.on_alert)
+        ctl.conflicts_changed.connect(self.on_conflicts)
+        self.on_conflicts(ctl.conflicts_count)
         self.account.setText(ctl.account)
         self.update_hero()
         self.refresh_data()
@@ -553,6 +574,11 @@ class DashboardPage(Page):
     def on_cycle(self, stats):
         self.allow_btn.setVisible(bool(stats.get("aborted")))
         self.deb.start()
+
+    def on_conflicts(self, n):
+        self.cbanner.setVisible(n > 0)
+        self.cbanner_text.setText(f"{n} {plural(n, 'soubor čeká', 'soubory čekají', 'souborů čeká')} na vyřešení konfliktu verzí")
+        QTimer.singleShot(0, lambda: fit_scroll(self.inner))
 
     def on_alert(self, text):
         self.banner.setVisible(bool(text))
@@ -779,6 +805,369 @@ class ActivityPage(Page):
             self.head.setText(TEXTS.get(ctl.state, "Nic se právě nepřenáší") if ctl.state != "idle" else "Nic se právě nepřenáší")
             self.bar.setValue(1000 if ctl.state == "idle" and total else 0)
             self.detail.setText(f"Poslední synchronizace: {rel_time(ctl.last_cycle)}" if ctl.last_cycle else "")
+
+
+# ---------------------------------------------------------------- Konflikty
+class VersionBox(QFrame):
+    """Jedna ze dvou verzí souboru: velikost, čas změny a tlačítko pro otevření."""
+
+    def __init__(self, title, color_key):
+        super().__init__()
+        self.setObjectName("tile")
+        self.path = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(5)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(Dot(color_key))
+        head.addWidget(label(title, "h2"), 1)
+        lay.addLayout(head)
+        self.size_lb = label("", "muted")
+        self.time_lb = label("", "muted")
+        lay.addWidget(self.size_lb)
+        lay.addWidget(self.time_lb)
+        self.open_btn = QPushButton(" Otevřít")
+        self.open_btn.setIcon(icon("external", None, 18))
+        lay.addWidget(self.open_btn, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def set(self, info, abs_path):
+        self.size_lb.setText(f"Velikost: {fmt_size(info['size'])}")
+        self.time_lb.setText(f"Změněno: {stamp(info['mtime'])}")
+        try:
+            self.open_btn.clicked.disconnect()
+        except TypeError:
+            pass
+        self.open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(abs_path))))
+
+
+class ConflictsPage(Page):
+    title = "Konflikty"
+
+    def __init__(self, ctl):
+        super().__init__()
+        self.ctl, self.items, self.cur = ctl, [], None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 20)
+        lay.setSpacing(14)
+        lay.addLayout(page_header("Konflikty", "Soubor se změnil na OneDrive i v tomto počítači najednou. "
+                                                "Žádná verze se neztratila – vyber, kterou ponechat."))
+        self.empty = Card()
+        er = QVBoxLayout()
+        er.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        er.addWidget(IconLabel("check", "ok", 40), 0, Qt.AlignmentFlag.AlignHCenter)
+        t = label("Žádné konflikty", "h2")
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        er.addWidget(t)
+        d = label("Všechny soubory jsou synchronizované. Pokud se někdy změní stejný soubor na dvou místech, "
+                  "objeví se tady a můžeš ho vyřešit.", "muted", True)
+        d.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        er.addWidget(d)
+        self.empty.lay.addStretch(1)
+        self.empty.lay.addLayout(er)
+        self.empty.lay.addStretch(1)
+        lay.addWidget(self.empty, 1)
+
+        self.body = QWidget()
+        bl = QHBoxLayout(self.body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(14)
+        lc = Card()
+        lc.setFixedWidth(330)
+        lc.lay.setContentsMargins(8, 8, 8, 8)
+        self.list = QListWidget()
+        self.list.setIconSize(QSize(20, 20))
+        self.list.currentRowChanged.connect(self.select)
+        lc.lay.addWidget(self.list)
+        bl.addWidget(lc)
+        dc = Card()
+        dc.lay.setSpacing(12)
+        self.title_lb = ElideLabel("", "h1", Qt.TextElideMode.ElideMiddle)
+        self.path_lb = ElideLabel("", "muted", Qt.TextElideMode.ElideMiddle)
+        dc.lay.addWidget(self.title_lb)
+        dc.lay.addWidget(self.path_lb)
+        vr = QHBoxLayout()
+        vr.setSpacing(12)
+        self.box_remote = VersionBox("Na OneDrive (serverová)", "accent")
+        self.box_local = VersionBox("V tomto počítači (vaše)", "ok")
+        vr.addWidget(self.box_remote)
+        vr.addWidget(self.box_local)
+        dc.lay.addLayout(vr)
+        dc.lay.addWidget(label("Co s tím?", "h2"))
+        ar = QHBoxLayout()
+        ar.setSpacing(8)
+        self.b_local = QPushButton("Ponechat moji verzi")
+        self.b_local.setObjectName("primary")
+        self.b_remote = QPushButton("Ponechat verzi z OneDrive")
+        self.b_both = QPushButton("Ponechat obě")
+        for b in (self.b_local, self.b_remote, self.b_both):
+            ar.addWidget(b)
+        ar.addStretch(1)
+        dc.lay.addLayout(ar)
+        tr = QHBoxLayout()
+        tr.setSpacing(8)
+        self.b_compare = QPushButton(" Porovnat…")
+        self.b_compare.setIcon(icon("search", None, 18))
+        self.b_merge = QPushButton(" Sloučit…")
+        self.b_merge.setIcon(icon("swap", None, 18))
+        tr.addWidget(self.b_compare)
+        tr.addWidget(self.b_merge)
+        tr.addStretch(1)
+        dc.lay.addLayout(tr)
+        self.hint = label("", "small", True)
+        dc.lay.addWidget(self.hint)
+        dc.lay.addStretch(1)
+        bl.addWidget(dc, 1)
+        lay.addWidget(self.body, 1)
+        self.b_local.clicked.connect(lambda: self.resolve("local"))
+        self.b_remote.clicked.connect(lambda: self.resolve("remote"))
+        self.b_both.clicked.connect(lambda: self.resolve("both"))
+        self.b_compare.clicked.connect(self.compare)
+        self.b_merge.clicked.connect(self.merge)
+        ctl.conflicts_changed.connect(lambda _n: self.reload())
+        self.reload()
+
+    def on_show(self):
+        self.reload()
+
+    def reload(self):
+        try:
+            self.items = self.ctl.conflicts.open_list()
+        except Exception:  # noqa: BLE001  (databáze je zrovna zaneprázdněná)
+            return
+        keep = self.cur["id"] if self.cur else None
+        self.list.blockSignals(True)
+        self.list.clear()
+        row = 0
+        for k, c in enumerate(self.items):
+            p = Path(c["path"])
+            folder = str(p.parent) if str(p.parent) != "." else "OneDrive"
+            it = QListWidgetItem(icon("warn", "warn", 20), f"{p.name}\n{folder} · {stamp(c['ts'])}")
+            it.setSizeHint(QSize(0, 54))
+            self.list.addItem(it)
+            if c["id"] == keep:
+                row = k
+        self.list.blockSignals(False)
+        has = bool(self.items)
+        self.empty.setVisible(not has)
+        self.body.setVisible(has)
+        if has:
+            self.list.setCurrentRow(row)
+            self.select(row)
+        else:
+            self.cur = None
+
+    def select(self, row):
+        if row < 0 or row >= len(self.items):
+            self.cur = None
+            return
+        c = self.cur = self.items[row]
+        root = self.ctl.cfg.root
+        self.title_lb.setText(Path(c["path"]).name)
+        self.path_lb.setText(c["path"])
+        self.box_remote.set(c["orig"], root / c["path"])
+        self.box_local.set(c["local"], root / c["copy"])
+        textual = read_text(root / c["path"]) is not None and read_text(root / c["copy"]) is not None
+        self.b_compare.setEnabled(textual)
+        self.b_merge.setEnabled(textual)
+        self.hint.setText("Porovnání a slučování je k dispozici u textových souborů." if not textual
+                          else "Sloučení umožní vybrat u každého rozdílu serverovou nebo místní část, případně obě.")
+
+    def resolve(self, action):
+        c = self.cur
+        if not c:
+            return
+        texts = {"local": "Verze z OneDrive se nahradí tvou místní verzí (po synchronizaci). Pokračovat?",
+                 "remote": "Tvoje místní verze se přesune do koše a zůstane jen verze z OneDrive. Pokračovat?"}
+        if action in texts and QMessageBox.question(self, APP, texts[action]) != QMessageBox.StandardButton.Yes:
+            return
+        self.apply(c, action)
+
+    def apply(self, c, action, merged=None):
+        try:
+            self.ctl.conflicts.resolve(c["id"], action, merged)
+        except (OSError, ValueError, KeyError) as e:
+            QMessageBox.warning(self, APP, f"Konflikt se nepodařilo vyřešit: {e}")
+            return
+        self.cur = None
+        self.ctl.refresh_conflicts()
+        self.ctl.sync_now()
+        self.reload()
+
+    def compare(self):
+        if self.cur:
+            CompareDialog(self.ctl, self.cur, self).exec()
+
+    def merge(self):
+        if not self.cur:
+            return
+        dlg = MergeDialog(self.ctl, self.cur, self)
+        if dlg.exec() and dlg.merged is not None:
+            self.apply(self.cur, "merged", dlg.merged)
+
+
+class CompareDialog(QDialog):
+    """Dvě verze vedle sebe; změněné řádky jsou zvýrazněné, posouvají se společně."""
+
+    def __init__(self, ctl, c, parent=None):
+        super().__init__(parent)
+        root = ctl.cfg.root
+        self.setWindowTitle(f"Porovnání – {Path(c['path']).name}")
+        self.resize(1040, 640)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(10)
+        a, b = read_text(root / c["path"]), read_text(root / c["copy"])
+        if a is None or b is None:
+            lay.addWidget(label("Tento soubor nelze porovnat v aplikaci (není to text v UTF-8 nebo je příliš velký). "
+                                "Otevři obě verze v příslušném programu.", "muted", True))
+            return
+        segs = diff_segments(a.splitlines(), b.splitlines())
+        left, right, lch, rch = [], [], set(), set()
+        for sg in segs:
+            if sg[0] == "eq":
+                left += sg[1]
+                right += sg[1]
+                continue
+            for k in range(max(len(sg[1]), len(sg[2]))):
+                left.append(sg[1][k] if k < len(sg[1]) else "")
+                right.append(sg[2][k] if k < len(sg[2]) else "")
+                if k < len(sg[1]):
+                    lch.add(len(left) - 1)
+                if k < len(sg[2]):
+                    rch.add(len(right) - 1)
+        n = sum(1 for sg in segs if sg[0] == "diff")
+        lay.addWidget(label("Žádné rozdíly – soubory jsou shodné." if n == 0 else
+                            f"{n} {plural(n, 'rozdíl', 'rozdíly', 'rozdílů')}. Červeně: verze z OneDrive, zeleně: tvoje místní verze.",
+                            "muted"))
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        views = []
+        for title, lines, changed, color in (("Na OneDrive (serverová)", left, lch, C["err"]),
+                                             ("V tomto počítači (vaše)", right, rch, C["ok"])):
+            col = QVBoxLayout()
+            col.addWidget(label(title, "h2"))
+            ed = QPlainTextEdit()
+            ed.setObjectName("logview")
+            ed.setReadOnly(True)
+            ed.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            ed.setPlainText("\n".join(lines))
+            sels = []
+            for idx in sorted(changed):
+                sel = QTextEdit.ExtraSelection()
+                cur = ed.textCursor()
+                cur.movePosition(cur.MoveOperation.Start)
+                cur.movePosition(cur.MoveOperation.Down, cur.MoveMode.MoveAnchor, idx)
+                sel.cursor = cur
+                fmt = sel.format
+                bg = QColor(color)
+                bg.setAlpha(60)
+                fmt.setBackground(bg)
+                fmt.setProperty(QTextFormat.Property.FullWidthSelection, True)
+                sels.append(sel)
+            ed.setExtraSelections(sels)
+            col.addWidget(ed, 1)
+            row.addLayout(col, 1)
+            views.append(ed)
+        views[0].verticalScrollBar().valueChanged.connect(views[1].verticalScrollBar().setValue)
+        views[1].verticalScrollBar().valueChanged.connect(views[0].verticalScrollBar().setValue)
+        views[0].horizontalScrollBar().valueChanged.connect(views[1].horizontalScrollBar().setValue)
+        views[1].horizontalScrollBar().valueChanged.connect(views[0].horizontalScrollBar().setValue)
+        lay.addLayout(row, 1)
+        close = QPushButton("Zavřít")
+        close.clicked.connect(self.accept)
+        br = QHBoxLayout()
+        br.addStretch(1)
+        br.addWidget(close)
+        lay.addLayout(br)
+
+
+class MergeDialog(QDialog):
+    """Slučování textu: u každého rozdílu se vybere serverová, místní nebo obě části."""
+
+    def __init__(self, ctl, c, parent=None):
+        super().__init__(parent)
+        self.merged = None
+        root = ctl.cfg.root
+        self.setWindowTitle(f"Sloučit – {Path(c['path']).name}")
+        self.resize(900, 700)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(10)
+        a, b = read_text(root / c["path"]), read_text(root / c["copy"])
+        self.segs, self.groups = [], []
+        if a is None or b is None:
+            lay.addWidget(label("Tento soubor nelze sloučit v aplikaci.", "muted", True))
+            return
+        self.segs = diff_segments(a.splitlines(keepends=True), b.splitlines(keepends=True))
+        diffs = [sg for sg in self.segs if sg[0] == "diff"]
+        lay.addWidget(label("U každého rozdílu vyber, co se má ve výsledném souboru objevit." if diffs else
+                            "Žádné rozdíly – soubory jsou shodné.", "muted", True))
+        quick = QHBoxLayout()
+        for text, val in (("Vše z OneDrive", 0), ("Vše moje", 1), ("Vše obě", 2)):
+            qb = QPushButton(text)
+            qb.setObjectName("chip")
+            qb.clicked.connect(lambda _c, v=val: [g.button(v).setChecked(True) for g in self.groups])
+            quick.addWidget(qb)
+        quick.addStretch(1)
+        lay.addLayout(quick)
+        inner = QWidget()
+        il = QVBoxLayout(inner)
+        il.setContentsMargins(0, 0, 8, 0)
+        il.setSpacing(10)
+        n = 0
+        for sg in self.segs:
+            if sg[0] == "eq":
+                il.addWidget(label(f"… {len(sg[1])} {plural(len(sg[1]), 'shodný řádek', 'shodné řádky', 'shodných řádků')} …", "small"))
+                continue
+            n += 1
+            card = Card()
+            card.lay.setSpacing(8)
+            card.lay.addWidget(label(f"Rozdíl {n}", "h2"))
+            cols = QHBoxLayout()
+            cols.setSpacing(10)
+            for title, lines in (("Na OneDrive", sg[1]), ("Moje", sg[2])):
+                col = QVBoxLayout()
+                col.addWidget(label(title, "small"))
+                ed = QPlainTextEdit()
+                ed.setObjectName("logview")
+                ed.setReadOnly(True)
+                ed.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+                ed.setPlainText("".join(lines).rstrip("\n") if lines else "(nic)")
+                ed.setFixedHeight(min(170, 28 + 18 * max(1, len(lines))))
+                col.addWidget(ed)
+                cols.addLayout(col, 1)
+            card.lay.addLayout(cols)
+            rr = QHBoxLayout()
+            grp = QButtonGroup(self)
+            for k, text in enumerate(("Použít verzi z OneDrive", "Použít moji verzi", "Použít obě")):
+                rb = QRadioButton(text)
+                grp.addButton(rb, k)
+                rr.addWidget(rb)
+                if k == 0:
+                    rb.setChecked(True)
+            rr.addStretch(1)
+            card.lay.addLayout(rr)
+            self.groups.append(grp)
+            il.addWidget(card)
+        il.addStretch(1)
+        lay.addWidget(scroll_wrap(inner), 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton("Zrušit")
+        cancel.clicked.connect(self.reject)
+        ok = QPushButton("Použít sloučenou verzi")
+        ok.setObjectName("primary")
+        ok.setEnabled(bool(diffs))
+        ok.clicked.connect(self.finish)
+        row.addWidget(cancel)
+        row.addWidget(ok)
+        lay.addLayout(row)
+
+    def finish(self):
+        choices = ["a" if g.checkedId() == 0 else "b" if g.checkedId() == 1 else "ab" for g in self.groups]
+        self.merged = build_merged(self.segs, choices)
+        self.accept()
 
 
 # ---------------------------------------------------------------- Historie
@@ -1294,6 +1683,19 @@ class SettingsPage(Page):
         self.interval.editingFinished.connect(lambda: self.set("interval", self.interval.value(), wake=True))
         self.t_real = Toggle(bool(cfg["realtime"]))
         self.t_real.toggled.connect(lambda v: self.set("realtime", v))
+        self.par = QSpinBox()
+        self.par.setRange(1, 8)
+        self.par.setValue(int(cfg["max_parallel"]))
+        self.par.editingFinished.connect(lambda: self.set("max_parallel", self.par.value()))
+        self.lim_d, self.lim_u = QSpinBox(), QSpinBox()
+        for sp, key in ((self.lim_d, "limit_down"), (self.lim_u, "limit_up")):
+            sp.setRange(0, 1_000_000)
+            sp.setSingleStep(100)
+            sp.setSuffix(" kB/s")
+            sp.setSpecialValueText("Bez omezení")
+            sp.setMinimumWidth(130)
+            sp.setValue(int(cfg[key]))
+            sp.editingFinished.connect(lambda sp=sp, key=key: self.set(key, sp.value()))
         rs = QPushButton("Spustit")
         rs.clicked.connect(self.rescan)
         section("Synchronizace", [
@@ -1301,6 +1703,9 @@ class SettingsPage(Page):
             setting_row("Vybrané složky", "Zvol, které složky z OneDrive chceš mít v počítači.", sel),
             setting_row("Kontrola serveru", "Jak často se zjišťují změny na OneDrive.", self.interval),
             setting_row("Okamžitá synchronizace", "Změny v počítači se odešlou do pár sekund.", self.t_real),
+            setting_row("Souběžné přenosy", "Kolik souborů se přenáší najednou (1 = postupně).", self.par),
+            setting_row("Omezení stahování", "Nejvyšší rychlost stahování pro všechny přenosy dohromady.", self.lim_d),
+            setting_row("Omezení nahrávání", "Nejvyšší rychlost nahrávání pro všechny přenosy dohromady.", self.lim_u),
             setting_row("Znovu zkontrolovat všechny soubory", "Projde se celý OneDrive i složka v počítači. Nic se nemaže.", rs)])
 
         # systém
@@ -1354,6 +1759,8 @@ class SettingsPage(Page):
 
     def set(self, key, value, wake=False):
         self.ctl.cfg[key] = value
+        if key in ("limit_down", "limit_up") and self.ctl.worker.engine is not None:
+            self.ctl.worker.engine.apply_limits()           # omezení platí hned i uprostřed synchronizace
         if key == "realtime":
             self.ctl.realtime_changed.emit()
         if wake:
@@ -1529,13 +1936,14 @@ class Shell(QWidget):
         self.pages = QStackedWidget()
         self.p_dash = DashboardPage(ctl, self.show_page)
         self.p_act = ActivityPage(ctl)
+        self.p_conf = ConflictsPage(ctl)
         self.p_hist = HistoryPage(ctl)
         self.p_log = LogsPage(ctl)
         self.p_set = SettingsPage(ctl)
         self.nav = []
         for ic, text, pg in (("home", "Přehled", self.p_dash), ("activity", "Průběh", self.p_act),
-                             ("history", "Historie", self.p_hist), ("log", "Logy", self.p_log),
-                             ("settings", "Nastavení", self.p_set)):
+                             ("warn", "Konflikty", self.p_conf), ("history", "Historie", self.p_hist),
+                             ("log", "Logy", self.p_log), ("settings", "Nastavení", self.p_set)):
             b = NavButton(ic, text)
             k = len(self.nav)
             b.clicked.connect(lambda _c, kk=k: self.show_page(kk))
@@ -1554,8 +1962,13 @@ class Shell(QWidget):
         lay.addWidget(side)
         lay.addWidget(self.pages, 1)
         ctl.state_changed.connect(self.on_state)
+        ctl.conflicts_changed.connect(self.on_conflicts)
         self.on_state(ctl.state)
+        self.on_conflicts(ctl.conflicts_count)
         self.show_page(0)
+
+    def on_conflicts(self, n):
+        self.nav[PG_CONF].setText("  Konflikty" + (f" ({n})" if n else ""))
 
     def on_state(self, s):
         self.dot.set_key(W.STATE_COLOR.get(s, "muted"))

@@ -21,6 +21,10 @@ class Fake:
         self.ver, self.seq, self.refreshes, self.chunks, self.expires = 1, 0, 0, 0, 3600
         self.items = {"root": {"id": "root", "name": "root", "parent": None, "dir": True, "ver": 1, "data": b""}}
         self.gone, self.sessions, self.codes = {}, {}, {}
+        self.stat_lock = threading.Lock()
+        self.inflight = self.max_inflight = self.up_inflight = self.max_up_inflight = 0
+        self.puts = self.patches = 0
+        self.throttle = self.put_delay = 0
 
     def bump(self):
         self.ver += 1
@@ -108,7 +112,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    do_GET = do_POST = do_PUT = do_DELETE = lambda self: self.route(self.command)
+    do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = lambda self: self.route(self.command)
 
     def route(self, method):
         F = self.server.fake
@@ -117,6 +121,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(n) if n else b""
         base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        mb = re.match(r"^/blob/(.+)$", path)
+        if mb:                                              # obsah se posílá mimo zámek: umožní souběžná stahování
+            with F.lock:
+                data = F.items[mb[1]]["data"]
+            return self.stream_blob(F, data)
+        if method == "PUT" and path.endswith(":/content") and F.put_delay:
+            with F.stat_lock:
+                F.up_inflight += 1
+                F.max_up_inflight = max(F.max_up_inflight, F.up_inflight)
+            time.sleep(F.put_delay)
+            with F.stat_lock:
+                F.up_inflight -= 1
         with F.lock:
             if path == "/oauth2/v2.0/authorize":
                 code = secrets.token_hex(8)
@@ -133,19 +149,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if f["refresh_token"] != "RT":
                         return self.send(400, {"error": "invalid_grant", "error_description": "bad rt"})
                 return self.send(200, {"access_token": f"AT{F.refreshes}", "refresh_token": "RT", "expires_in": F.expires})
-            m = re.match(r"^/blob/(.+)$", path)
-            if m:
-                data = F.items[m[1]]["data"]
-                if getattr(F, "throttle", 0):
-                    self.send_response(200)
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    for k in range(0, len(data), 262144):
-                        self.wfile.write(data[k:k + 262144])
-                        self.wfile.flush()
-                        time.sleep(F.throttle)
-                    return
-                return self.send(200, raw=data)
             m = re.match(r"^/upload/(.+)$", path)
             if m:
                 s = F.sessions[m[1]]
@@ -154,6 +157,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 s["buf"] += body
                 F.chunks += 1
                 if b + 1 == total:
+                    F.puts += 1
                     it, code = F.put_file(s["path"], bytes(s["buf"]))
                     return self.send(code, F.jitem(it))
                 return self.send(202, {"nextExpectedRanges": [f"{b + 1}-"]})
@@ -185,6 +189,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if m and method == "GET":
                 return self.send(302, headers={"Location": f"{base}/blob/{m[1]}"})
             m = re.match(r"^/me/drive/items/([^/]+)$", p)
+            if m and method == "PATCH":
+                it = F.items.get(m[1])
+                if not it:
+                    return self.send(404, {"error": {"code": "itemNotFound", "message": "x"}})
+                b = json.loads(body)
+                new_name = b.get("name", it["name"])
+                new_parent = b.get("parentReference", {}).get("id", it["parent"])
+                other = F.child(new_parent, new_name)
+                if other and other["id"] != it["id"]:
+                    return self.send(409, {"error": {"code": "nameAlreadyExists", "message": "x"}})
+                F.patches += 1
+                it.update(name=new_name, parent=new_parent, ver=F.bump())
+                return self.send(200, F.jitem(it))
             if m and method == "DELETE":
                 if m[1] in F.items:
                     F.delete(m[1])
@@ -194,6 +211,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if m:
                 rel, what = m[1], m[2]
                 if what == "content" and method == "PUT":
+                    F.puts += 1
                     it, code = F.put_file(rel, body)
                     return self.send(code, F.jitem(it))
                 if what == "createUploadSession":
@@ -213,6 +231,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 it = F.find(m[1])
                 return self.send(200, F.jitem(it)) if it else self.send(404, {"error": {"code": "itemNotFound", "message": "x"}})
         return self.send(404, {"error": {"code": "nope", "message": p}})
+
+    def stream_blob(self, F, data):
+        with F.stat_lock:
+            F.inflight += 1
+            F.max_inflight = max(F.max_inflight, F.inflight)
+        try:
+            if F.throttle:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                for k in range(0, len(data), 262144):
+                    self.wfile.write(data[k:k + 262144])
+                    self.wfile.flush()
+                    if k + 262144 < len(data):          # po posledním bloku už se nečeká (klient má vše)
+                        time.sleep(F.throttle)
+                return
+            return self.send(200, raw=data)
+        finally:
+            with F.stat_lock:
+                F.inflight -= 1
 
     def mk(self, F, parent, b):
         if F.child(parent, b["name"]):

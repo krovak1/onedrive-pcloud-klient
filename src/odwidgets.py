@@ -71,6 +71,7 @@ QWidget#sidebar {{ background:{c['side']}; border-right:1px solid {c['border']};
 QFrame#card {{ background:{c['card']}; border:1px solid {c['border']}; border-radius:14px; }}
 QFrame#tile {{ background:{c['card']}; border:1px solid {c['border']}; border-radius:12px; }}
 QFrame#banner {{ background:{rgba(c['err'], 28)}; border:1px solid {rgba(c['err'], 90)}; border-radius:12px; }}
+QFrame#bannerw {{ background:{rgba(c['warn'], 28)}; border:1px solid {rgba(c['warn'], 90)}; border-radius:12px; }}
 QFrame#sep {{ background:{c['border']}; max-height:1px; min-height:1px; border:none; }}
 QLabel {{ background:transparent; }}
 QLabel#h1 {{ font-size:22px; font-weight:700; }}
@@ -126,6 +127,10 @@ QToolTip {{ background:{c['card2']}; color:{c['text']}; border:1px solid {c['bor
 QCheckBox {{ spacing:8px; }}
 QCheckBox::indicator {{ width:17px; height:17px; border-radius:5px; border:1px solid {c['border']}; background:{c['input']}; }}
 QCheckBox::indicator:checked {{ background:{c['accent']}; border-color:{c['accent']}; }}
+QRadioButton {{ spacing:8px; }}
+QRadioButton::indicator {{ width:14px; height:14px; border-radius:9px; border:2px solid {c['muted']}; background:{c['input']}; }}
+QRadioButton::indicator:checked {{ border:2px solid {c['accent']};
+  background:qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 {c['accent']}, stop:0.5 {c['accent']}, stop:0.56 {c['input']}, stop:1 {c['input']}); }}
 QDialog {{ background:{c['bg']}; }}
 """
 

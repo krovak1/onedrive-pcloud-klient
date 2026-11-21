@@ -3,6 +3,7 @@
 Bez externích závislostí (jen standardní knihovna). GUI je zvlášť (onedrive-native.py).
 """
 import base64
+import difflib
 import fnmatch
 import hashlib
 import http.server
@@ -21,6 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -99,6 +101,39 @@ class SyncAbort(Exception):
     pass
 
 
+class Stopped(Exception):
+    """Synchronizace byla přerušena (zavření aplikace, pozastavení)."""
+
+
+class RateLimiter:
+    """Sdílené omezení rychlosti (bajty/s) pro všechny souběžné přenosy; 0 = bez omezení."""
+
+    def __init__(self, stop=None):
+        self.rate, self.stop = 0, stop
+        self._lock, self._free = threading.Lock(), 0.0
+
+    def set_rate(self, bps):
+        self.rate = max(0, int(bps))
+
+    def consume(self, n):
+        """Počká, až smí přenos poslat dalších n bajtů. Vyhodí Stopped, pokud se synchronizace ruší."""
+        if self.stop is not None and self.stop.is_set():
+            raise Stopped()
+        if self.rate <= 0 or n <= 0:
+            return
+        with self._lock:
+            now = time.monotonic()
+            start = max(now, self._free)
+            self._free = start + n / self.rate
+        while True:
+            wait = start - time.monotonic()
+            if wait <= 0:
+                return
+            if self.stop is not None and self.stop.is_set():
+                raise Stopped()
+            time.sleep(min(wait, 0.2))
+
+
 # ---------------------------------------------------------------- konfigurace
 class Config:
     DEFAULTS = {
@@ -108,6 +143,7 @@ class Config:
         "authority": "", "graph": "https://graph.microsoft.com/v1.0",
         "allow_mass_delete": False,
         "theme": "dark", "notifications": True, "realtime": True, "log_level": "INFO",
+        "max_parallel": 4, "limit_down": 0, "limit_up": 0,          # souběžné přenosy; omezení v kB/s (0 = bez omezení)
     }
 
     def __init__(self, conf_dir=CONF_DIR):
@@ -426,7 +462,7 @@ class Graph:
             return items, d.get("@odata.deltaLink")
 
     # --- přenosy
-    def download(self, item_id, dest, progress=None):
+    def download(self, item_id, dest, progress=None, limiter=None):
         st, hdr, p = self.req("GET", f"/me/drive/items/{item_id}/content")
         if st == 200:
             Path(dest).write_bytes(p)
@@ -439,11 +475,14 @@ class Graph:
         for attempt in range(3):
             try:
                 done = 0
+                step = 64 * 1024 if (limiter is not None and limiter.rate) else 256 * 1024
                 with urllib.request.urlopen(urllib.request.Request(loc), timeout=60) as r, open(dest, "wb") as f:
                     while True:
-                        b = r.read(256 * 1024)
+                        b = r.read(step)
                         if not b:
                             break
+                        if limiter is not None:
+                            limiter.consume(len(b))
                         f.write(b)
                         done += len(b)
                         if progress:
@@ -454,10 +493,12 @@ class Graph:
                     raise NetError(str(getattr(e, "reason", e))) from None
                 time.sleep(2 ** attempt)
 
-    def upload(self, rel, local, progress=None):
+    def upload(self, rel, local, progress=None, limiter=None):
         size = os.path.getsize(local)
         qp = urllib.parse.quote(rel)
         if size <= self.small_max:
+            if limiter is not None:
+                limiter.consume(size)
             item = self.j("PUT", f"/me/drive/root:/{qp}:/content?@microsoft.graph.conflictBehavior=replace",
                           Path(local).read_bytes(), ok=(200, 201),
                           headers={"Content-Type": "application/octet-stream"})
@@ -467,9 +508,14 @@ class Graph:
         s = self.j("POST", f"/me/drive/root:/{qp}:/createUploadSession",
                    {"item": {"@microsoft.graph.conflictBehavior": "replace"}})
         sent = 0
+        chunk_size = self.chunk
+        if limiter is not None and limiter.rate:       # při omezení posílat menší části (násobky 320 KiB)
+            chunk_size = max(327680, min(chunk_size, (limiter.rate // 327680) * 327680))
         with open(local, "rb") as f:
             while sent < size:
-                chunk = f.read(self.chunk)
+                chunk = f.read(chunk_size)
+                if limiter is not None:
+                    limiter.consume(len(chunk))
                 end = sent + len(chunk) - 1
                 st, _, p = self.req("PUT", s["uploadUrl"], chunk, auth=False, headers={
                     "Content-Range": f"bytes {sent}-{end}/{size}", "Content-Type": "application/octet-stream"})
@@ -495,6 +541,11 @@ class Graph:
         if st not in (200, 201):
             raise GraphError(st, *_errmsg(p))
         return json.loads(p)
+
+    def move(self, item_id, name, parent_id):
+        """Přejmenuje nebo přesune položku na serveru (bez nového nahrávání obsahu)."""
+        return self.j("PATCH", f"/me/drive/items/{item_id}",
+                      {"name": name, "parentReference": {"id": parent_id}}, ok=(200,))
 
     def delete(self, item_id):
         st, _, p = self.req("DELETE", f"/me/drive/items/{item_id}")
@@ -542,8 +593,146 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, kind TEXT, path TEXT,
   size INTEGER, note TEXT);
 CREATE INDEX IF NOT EXISTS history_ts ON history(ts);
+CREATE TABLE IF NOT EXISTS conflicts(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, path TEXT, copy TEXT,
+  status TEXT DEFAULT 'open', note TEXT);
 """
 COLS = ("id", "parent_id", "name", "is_dir", "size", "etag", "rhash", "lsize", "lmtime")
+
+
+def trash_path(cfg, path):
+    """Přesune soubor do koše (send2trash / gio), jinak do složky trash v nastavení."""
+    try:                                   # volitelná knihovna send2trash (Windows: Koš, Linux: koš desktopu)
+        from send2trash import send2trash
+        send2trash(str(path))
+        return
+    except Exception:  # noqa: BLE001  (knihovna chybí nebo selhala)
+        pass
+    if not IS_WIN and shutil.which("gio") and subprocess.run(
+            ["gio", "trash", str(path)], capture_output=True).returncode == 0:
+        return
+    dest = cfg.dir / "trash" / time.strftime("%Y%m%d-%H%M%S")
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(path), str(dest / Path(path).name))
+
+
+def _touch_for_upload(path):
+    """Nastaví čas změny na „před chvílí“, aby synchronizace změnu poznala a hned ji nahrála (soubory mladší 2 s čekají)."""
+    t = time.time() - 3
+    os.utime(path, (t, t))
+
+
+def read_text(path, limit=2_000_000):
+    """Text souboru v UTF-8, nebo None (binární soubor, příliš velký, jiné kódování)."""
+    try:
+        if os.path.getsize(path) > limit:
+            return None
+        data = Path(path).read_bytes()
+        if b"\0" in data:
+            return None
+        return data.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def diff_segments(a_lines, b_lines):
+    """Rozdělí dvě verze na shodné a rozdílné úseky: ('eq', řádky) a ('diff', řádky_a, řádky_b)."""
+    sm = difflib.SequenceMatcher(None, a_lines, b_lines, autojunk=False)
+    segs = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            segs.append(("eq", a_lines[i1:i2]))
+        else:
+            segs.append(("diff", a_lines[i1:i2], b_lines[j1:j2]))
+    return segs
+
+
+def build_merged(segs, choices):
+    """Složí výsledek; choices = volba pro každý rozdílný úsek v pořadí: 'a' (serverová), 'b' (místní), 'ab' (obě)."""
+    out, k = [], 0
+    for sg in segs:
+        if sg[0] == "eq":
+            out += sg[1]
+        else:
+            c = choices[k]
+            k += 1
+            if c == "a":
+                out += sg[1]
+            elif c == "b":
+                out += sg[2]
+            else:                                          # obě: serverová + místní (první část musí končit novým řádkem)
+                first = list(sg[1])
+                if first and sg[2] and not first[-1].endswith(("\n", "\r")):
+                    first[-1] += "\n"
+                out += first + sg[2]
+    return "".join(out)
+
+
+class ConflictStore:
+    """Seznam konfliktů (v databázi) a jejich řešení. Používá GUI i testy."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.con = sqlite3.connect(cfg.dir / "state.db", timeout=8, check_same_thread=False)
+        self.con.executescript(SCHEMA)
+
+    def _info(self, rel):
+        try:
+            st = (self.cfg.root / rel).stat()
+            return {"exists": True, "size": st.st_size, "mtime": st.st_mtime}
+        except OSError:
+            return {"exists": False, "size": 0, "mtime": 0.0}
+
+    def open_list(self):
+        out = []
+        for cid, ts, path, copy in self.con.execute(
+                "SELECT id,ts,path,copy FROM conflicts WHERE status='open' ORDER BY id DESC").fetchall():
+            if not self._info(copy)["exists"]:         # kopie už neexistuje (smazána ručně) = vyřešeno
+                self.con.execute("UPDATE conflicts SET status='gone' WHERE id=?", (cid,))
+                continue
+            out.append({"id": cid, "ts": ts, "path": path, "copy": copy,
+                        "orig": self._info(path), "local": self._info(copy)})
+        self.con.commit()
+        return out
+
+    def count(self):
+        return len(self.open_list())
+
+    def resolve(self, cid, action, merged_text=None):
+        """action: 'remote' (ponechat serverovou), 'local' (ponechat místní), 'both', 'merged'."""
+        row = self.con.execute("SELECT path,copy FROM conflicts WHERE id=?", (cid,)).fetchone()
+        if not row:
+            raise KeyError(cid)
+        path, copy = row
+        orig, cp = self.cfg.root / path, self.cfg.root / copy
+        if action == "remote":
+            if cp.exists():
+                trash_path(self.cfg, cp)
+            note = "ponechána serverová verze"
+        elif action == "local":
+            if not cp.exists():
+                raise OSError("místní verze už neexistuje")
+            os.replace(cp, orig)
+            _touch_for_upload(orig)                    # nový čas změny: synchronizace soubor nahraje
+            note = "ponechána místní verze"
+        elif action == "both":
+            note = "ponechány obě verze"
+        elif action == "merged":
+            if merged_text is None:
+                raise ValueError("chybí sloučený text")
+            tmp = orig.with_name(orig.name + ".odtmp")
+            tmp.write_bytes(merged_text.encode("utf-8"))
+            os.replace(tmp, orig)
+            _touch_for_upload(orig)
+            if cp.exists():
+                trash_path(self.cfg, cp)
+            note = "soubory sloučeny"
+        else:
+            raise ValueError(action)
+        self.con.execute("UPDATE conflicts SET status=?, note=? WHERE id=?", (action, note, cid))
+        self.con.execute("INSERT INTO history(ts,kind,path,size,note) VALUES(?,?,?,?,?)",
+                         (time.time(), "conflict", path, 0, "Vyřešeno: " + note))
+        self.con.commit()
+        return note
 
 
 # ---------------------------------------------------------------- synchronizační engine
@@ -561,11 +750,13 @@ class Engine:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
-        self._tp = self._lc = 0.0
-        self._tp_path = None
-        self._last_prog = None
+        self._lc = 0.0
+        self._plock = threading.Lock()
+        self._prog = {}
+        self._dl_jobs = []
         self.plan = dict(down=0, up=0, done=0, bytes=0, bytes_done=0)
         self.stop = threading.Event()
+        self.lim_down, self.lim_up = RateLimiter(self.stop), RateLimiter(self.stop)
         self.items, self.base, self.root_id = {}, {}, None
         self.active = set()
         self.warned = set()
@@ -628,27 +819,22 @@ class Engine:
         return False
 
     def _active(self, path, on):
-        (self.active.add if on else self.active.discard)(str(path))
-        self.on_active(set(self.active))
+        with self._plock:
+            (self.active.add if on else self.active.discard)(str(path))
+            snapshot = set(self.active)
+        self.on_active(snapshot)
 
     def _mass(self, n):
         if self.cfg["allow_mass_delete"]:
             return False
         return n > 25 and n > 0.3 * max(len(self.items), 1)
 
+    def apply_limits(self):
+        """Použije aktuální omezení rychlosti z nastavení (platí hned i uprostřed synchronizace)."""
+        self.apply_limits()
+
     def _trash(self, path):
-        try:                                   # volitelná knihovna send2trash (Windows: Koš, Linux: koš desktopu)
-            from send2trash import send2trash
-            send2trash(str(path))
-            return
-        except Exception:  # noqa: BLE001  (knihovna chybí nebo selhala)
-            pass
-        if not IS_WIN and shutil.which("gio") and subprocess.run(
-                ["gio", "trash", str(path)], capture_output=True).returncode == 0:
-            return
-        dest = self.cfg.dir / "trash" / time.strftime("%Y%m%d-%H%M%S")
-        dest.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(path), str(dest / Path(path).name))
+        trash_path(self.cfg, path)
 
     def log(self, kind, msg):
         log.log(LEVELS.get(kind, logging.INFO), msg)
@@ -669,12 +855,15 @@ class Engine:
         self._hist("error", str(path), 0, str(e))
 
     def _progress(self, rel, direction, done, total):
+        """Hlášení průběhu (volá se i z vláken přenosů): omezuje četnost po souborech a neposílá duplicity."""
         now = time.monotonic()
-        if (rel, direction, done) == self._last_prog:
-            return                                    # stejné hlášení dvakrát (např. dokončení)
-        if done < total and rel == self._tp_path and now - self._tp < 0.15:
-            return
-        self._tp, self._tp_path, self._last_prog = now, rel, (rel, direction, done)
+        with self._plock:
+            last = self._prog.get((rel, direction))
+            if last is not None and last[1] == done:
+                return                                    # stejné hlášení dvakrát (např. dokončení)
+            if done < total and last is not None and now - last[0] < 0.15:
+                return
+            self._prog[(rel, direction)] = (now, done)
         self.on_transfer({"path": rel, "dir": direction, "done": done, "total": total})
 
     def _plan(self, **inc):
@@ -684,8 +873,11 @@ class Engine:
 
     # --- jeden synchronizační průchod
     def sync_once(self):
-        self.stats = dict(down=0, up=0, deleted=0, conflicts=0, errors=0, aborted=False)
+        self.stats = dict(down=0, up=0, deleted=0, conflicts=0, moved=0, errors=0, aborted=False)
         self.plan = dict(down=0, up=0, done=0, bytes=0, bytes_done=0)
+        self._prog.clear()
+        self.lim_down.set_rate(int(self.cfg["limit_down"] or 0) * 1024)
+        self.lim_up.set_rate(int(self.cfg["limit_up"] or 0) * 1024)
         self.on_plan(dict(self.plan))
         self.cfg.root.mkdir(parents=True, exist_ok=True)
         self._load()
@@ -748,18 +940,20 @@ class Engine:
         order = sorted(changed, key=lambda i: ((self.path_of(i) or "~").count("/"), not self.items[i]["is_dir"]))
         files = [i for i in order if not self.items[i]["is_dir"]]
         self._plan(down=len(files), bytes=sum(changed[i]["size"] for i in files))
+        self._dl_jobs = []
         for i in order:
             if self.stop.is_set():
                 return False
             c, path = changed[i], self.path_of(i)
             is_file = not self.items[i]["is_dir"]
+            deferred = False
             try:
                 if path is None:
                     raise ValueError("neznámá nadřazená složka")
                 if self.excluded(path):
                     self.put(self.items[i])      # metadata ponecháme (cesty potomků), ale nic se nestahuje
                     continue
-                self._apply_item(i, path, self.base.get(i), c)
+                deferred = bool(self._apply_item(i, path, self.base.get(i), c))
             except (GraphError, OSError, ValueError) as e:
                 ok = False
                 if c["orig"] is None:
@@ -768,8 +962,41 @@ class Engine:
                     self.items[i] = c["orig"]
                 self._err(path or i, e)
             finally:
-                if is_file:
+                if is_file and not deferred:
                     self._plan(done=1, bytes_done=c["size"])
+        jobs, self._dl_jobs = self._dl_jobs, []
+        if jobs:
+            ok &= self._run_jobs(jobs, self._dl_work, self._dl_finish, self._dl_failed)
+        return ok
+
+    def _run_jobs(self, jobs, work, finish, failed):
+        """Síťové části přenosů běží paralelně; změny stavu a databáze se dělají jen v tomto (hlavním) vlákně."""
+        ok = True
+        workers = max(1, min(8, int(self.cfg["max_parallel"] or 1)))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="od-xfer") as ex:
+            futs = {ex.submit(work, j): j for j in jobs}
+            try:
+                for fut in as_completed(futs):
+                    j = futs[fut]
+                    try:
+                        res = fut.result()
+                        if res is None:                       # přerušeno ještě před spuštěním
+                            ok = False
+                            failed(j, None)
+                        else:
+                            finish(j, res)
+                    except Stopped:
+                        ok = False
+                        failed(j, None)
+                    except (NetError, AuthError):
+                        raise
+                    except (GraphError, OSError, ValueError) as e:
+                        ok = False
+                        failed(j, e)
+            except BaseException:
+                for f in futs:
+                    f.cancel()
+                raise
         return ok
 
     def _remote_deletes(self, ids):
@@ -812,6 +1039,7 @@ class Engine:
         return True
 
     def _apply_item(self, i, path, old_path, c):
+        """Rozhodne, co s položkou. Vrací True, pokud se stažení odkládá do paralelní fáze."""
         root, dst, row = self.cfg.root, self.cfg.root / path, self.items[i]
         if old_path and old_path != path:
             src = root / old_path
@@ -823,25 +1051,31 @@ class Engine:
             dst.mkdir(parents=True, exist_ok=True)
             row.update(etag=c["etag"], lsize=0, lmtime=0)
             self.put(row)
-            return
+            return False
         if dst.is_dir():
             raise OSError("na místě souboru je lokálně složka")
         if not dst.exists():
-            self._download(i, dst, path, c)
-        elif row["lmtime"] is None:
+            unchanged = row["lmtime"] is not None and (
+                c["etag"] == row["etag"] or (c["rhash"] and c["rhash"] == row["rhash"]))
+            if unchanged:           # lokálně smazáno a na serveru beze změny: smazání se pošle na server, nestahovat zpět
+                row.update(etag=c["etag"], size=c["size"])
+                self.put(row)
+                return False
+            return self._queue_download(i, dst, path, c)
+        if row["lmtime"] is None:
             if self._same(dst, c):
                 self._mark(i, dst, c)
-            else:
-                self._conflict(dst, path)
-                self._download(i, dst, path, c)
-        elif c["etag"] == row["etag"] or (c["rhash"] and c["rhash"] == row["rhash"]):
+                return False
+            self._conflict(dst, path)
+            return self._queue_download(i, dst, path, c)
+        if c["etag"] == row["etag"] or (c["rhash"] and c["rhash"] == row["rhash"]):
             row.update(etag=c["etag"], size=c["size"])
             self.put(row)
-        elif sig(dst) == (row["lsize"], row["lmtime"]):
-            self._download(i, dst, path, c)
-        else:
-            self._conflict(dst, path)
-            self._download(i, dst, path, c)
+            return False
+        if sig(dst) == (row["lsize"], row["lmtime"]):
+            return self._queue_download(i, dst, path, c)
+        self._conflict(dst, path)
+        return self._queue_download(i, dst, path, c)
 
     @staticmethod
     def _same(dst, c):
@@ -855,24 +1089,53 @@ class Engine:
         row.update(size=c["size"], etag=c["etag"], rhash=c["rhash"], lsize=s[0], lmtime=s[1])
         self.put(row)
 
-    def _download(self, i, dst, rel, c):
+    # --- stahování (paralelní)
+    def _queue_download(self, i, dst, rel, c):
         dst.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dst.with_name(dst.name + ".odtmp")
-        self._active(dst, True)
+        self._dl_jobs.append({"i": i, "dst": dst, "rel": rel, "c": c, "tmp": dst.with_name(dst.name + ".odtmp"),
+                              "sig0": sig(dst) if dst.exists() else None})
+        return True
+
+    def _dl_work(self, j):
+        if self.stop.is_set():
+            return None
+        rel, c = j["rel"], j["c"]
+        self._active(j["dst"], True)
         try:
-            self.g.download(i, tmp, lambda d: self._progress(rel, "down", d, c["size"]))
+            self.g.download(j["i"], j["tmp"], lambda d: self._progress(rel, "down", d, c["size"]), self.lim_down)
+        finally:
+            self._active(j["dst"], False)
+        return True
+
+    def _dl_finish(self, j, _res):
+        i, dst, rel, c, tmp = j["i"], j["dst"], j["rel"], j["c"], j["tmp"]
+        try:
             if os.path.getsize(tmp) != c["size"]:
                 raise OSError(f"velikost nesedí ({os.path.getsize(tmp)} ≠ {c['size']})")
+            cur = sig(dst) if dst.exists() else None
+            if cur != j["sig0"] and dst.exists():       # lokální soubor se během stahování změnil: nepřepsat
+                self._conflict(dst, rel)
             if c["mtime"]:
                 os.utime(tmp, (c["mtime"], c["mtime"]))
             os.replace(tmp, dst)
-            self._progress(rel, "down", c["size"], c["size"])
         finally:
             tmp.unlink(missing_ok=True)
-            self._active(dst, False)
+        self._progress(rel, "down", c["size"], c["size"])
         self._mark(i, dst, c)
         self.stats["down"] += 1
         self._hist("down", rel, c["size"])
+        self._plan(done=1, bytes_done=c["size"])
+
+    def _dl_failed(self, j, e):
+        c, i = j["c"], j["i"]
+        j["tmp"].unlink(missing_ok=True)
+        if c["orig"] is None:
+            self.items.pop(i, None)
+        else:
+            self.items[i] = c["orig"]
+        if e is not None:
+            self._err(j["rel"], e)
+        self._plan(done=1, bytes_done=c["size"])
 
     def _conflict(self, dst, rel):
         stamp = time.strftime("%Y-%m-%d")
@@ -884,6 +1147,9 @@ class Engine:
                 break
             n += 1
         os.rename(dst, new)
+        folder = rel.rpartition("/")[0]
+        copy_rel = f"{folder}/{new.name}" if folder else new.name
+        self.db.execute("INSERT INTO conflicts(ts,path,copy,status) VALUES(?,?,?,'open')", (time.time(), rel, copy_rel))
         self.stats["conflicts"] += 1
         self._hist("conflict", rel, 0, f"Lokální verze uložena jako {new.name}")
 
@@ -918,17 +1184,119 @@ class Engine:
                     pass
         return out
 
-    def _push_local(self):
-        ok = True
-        root = self.cfg.root
-        local = self._scan()
+    def _tracked(self):
         path2id = {}
         for i in self.items:
             p = self.path_of(i)
             if p:
                 path2id[p] = i
-        missing = {p for p, i in path2id.items()
-                   if p not in local and self.items[i]["lmtime"] is not None and not self.excluded(p)}
+        return path2id
+
+    def _missing(self, local, path2id):
+        return {p for p, i in path2id.items()
+                if p not in local and self.items[i]["lmtime"] is not None and not self.excluded(p)}
+
+    def _do_move(self, item_id, old, new, path2id):
+        """Přejmenování/přesun na serveru bez nového nahrání obsahu. False = nepovedlo se (použije se smazání + nahrání)."""
+        parent_path, _, name = new.rpartition("/")
+        pid = self.root_id if not parent_path else path2id.get(parent_path)
+        if pid is None:
+            return False
+        try:
+            it = self.g.move(item_id, name, pid)
+        except GraphError as e:
+            log.debug("přesun %s → %s se nepovedl (%s), použije se smazání a nahrání", old, new, e)
+            return False
+        row = self.items[item_id]
+        row.update(parent_id=it.get("parentReference", {}).get("id", pid), name=it.get("name", name),
+                   etag=it.get("eTag") or row["etag"])
+        self.put(row)
+        self.stats["moved"] += 1
+        self._hist("move", new, row["lsize"] or 0, f"{old} → {new}")
+        return True
+
+    def _move_dirs(self, local, path2id, missing):
+        """Složka zmizela a jinde se objevila složka se stejnými soubory (název, velikost, čas) = přejmenování."""
+        new_all = {p for p in local if p not in path2id}
+        miss_dirs = [p for p in missing if self.items[path2id[p]]["is_dir"] and p.rpartition("/")[0] not in missing]
+        new_dirs = [p for p in new_all if local[p][0] and p.rpartition("/")[0] not in new_all]
+        if not miss_dirs or not new_dirs:
+            return False
+        files_local = {p: (v[1], v[2]) for p, v in local.items() if not v[0]}
+
+        def sub_local(d):
+            n = len(d) + 1
+            return tuple(sorted((q[n:], sg) for q, sg in files_local.items() if q.startswith(d + "/")))
+
+        def sub_db(d):
+            n = len(d) + 1
+            return tuple(sorted((q[n:], (self.items[i]["lsize"], self.items[i]["lmtime"]))
+                                for q, i in path2id.items()
+                                if q.startswith(d + "/") and not self.items[i]["is_dir"]
+                                and self.items[i]["lmtime"] is not None))
+        by_new, by_old = defaultdict(list), defaultdict(list)
+        for n in new_dirs:
+            sg = sub_local(n)
+            if sg:
+                by_new[sg].append(n)
+        sigs_old = {}
+        for d in miss_dirs:
+            sigs_old[d] = sub_db(d)
+            if sigs_old[d]:
+                by_old[sigs_old[d]].append(d)
+        moved = False
+        for d in sorted(miss_dirs):
+            sg = sigs_old[d]
+            if sg and len(by_old[sg]) == 1 and len(by_new.get(sg, [])) == 1:
+                if self._do_move(path2id[d], d, by_new[sg][0], path2id):
+                    moved = True
+        return moved
+
+    def _move_files(self, local, path2id, missing):
+        """Soubor zmizel a jinde se objevil soubor se stejnou velikostí a časem změny = přejmenování/přesun."""
+        miss_key, new_key = defaultdict(list), defaultdict(list)
+        for p in missing:
+            r = self.items[path2id[p]]
+            if not r["is_dir"] and r["lsize"]:
+                miss_key[(r["lsize"], r["lmtime"])].append(p)
+        for p, (is_dir, size, mt) in local.items():
+            if not is_dir and size and p not in path2id:
+                new_key[(size, mt)].append(p)
+        moved = False
+        for key, olds in miss_key.items():
+            news = new_key.get(key, [])
+            if len(olds) == 1 and len(news) == 1 and self._do_move(path2id[olds[0]], olds[0], news[0], path2id):
+                moved = True
+        return moved
+
+    def _push_local(self):
+        ok = True
+        local = self._scan()
+        path2id = self._tracked()
+        missing = self._missing(local, path2id)
+        # 1) přejmenované / přesunuté složky
+        if missing and self._move_dirs(local, path2id, missing):
+            path2id = self._tracked()
+            missing = self._missing(local, path2id)
+        # 2) nové složky (soubory v nich se nahrají až potom)
+        for p in sorted((q for q, v in local.items() if v[0]), key=lambda x: (x.count("/"), x)):
+            if self.stop.is_set():
+                return False
+            if p in path2id:
+                continue
+            try:
+                it = self.g.mkdir(p)
+                self.put({"id": it["id"], "parent_id": it["parentReference"]["id"], "name": it["name"],
+                          "is_dir": 1, "size": 0, "etag": it.get("eTag"), "rhash": None, "lsize": 0, "lmtime": 0})
+                path2id[p] = it["id"]
+            except (GraphError, OSError) as e:
+                ok = False
+                self._err(p, e)
+        # 3) přejmenované / přesunuté soubory
+        if missing and self._move_files(local, path2id, missing):
+            path2id = self._tracked()
+            missing = self._missing(local, path2id)
+        # 4) lokálně smazané -> smazat na serveru
         if missing:
             if self._mass(len(missing)):
                 self.stats["aborted"] = True
@@ -949,31 +1317,20 @@ class Engine:
                         self.drop(path2id[q])
                     self.stats["deleted"] += 1
                     self._hist("del", p, 0, "Smazáno na OneDrive")
-        todo = [(p, v) for p, v in local.items() if not v[0] and self._needs_upload(self.items.get(path2id.get(p)), v)]
-        self._plan(up=len(todo), bytes=sum(v[1] for _, v in todo))
+        # 5) nahrání (paralelně)
+        ups = []
         for p in sorted(local, key=lambda x: (x.count("/"), x)):
-            if self.stop.is_set():
-                return False
             is_dir, size, mt = local[p]
+            if is_dir:
+                continue
             i = path2id.get(p)
-            try:
-                if is_dir:
-                    if i is None:
-                        it = self.g.mkdir(p)
-                        self.put({"id": it["id"], "parent_id": it["parentReference"]["id"], "name": it["name"],
-                                  "is_dir": 1, "size": 0, "etag": it.get("eTag"), "rhash": None,
-                                  "lsize": 0, "lmtime": 0})
-                    continue
-                row = self.items.get(i) if i else None
-                if not self._needs_upload(row, local[p]):
-                    continue
-                try:
-                    self._upload(p, size, mt)
-                finally:
-                    self._plan(done=1, bytes_done=size)
-            except (GraphError, OSError) as e:
-                ok = False
-                self._err(p, e)
+            if self._needs_upload(self.items.get(i) if i else None, local[p]):
+                ups.append({"rel": p, "size": size, "mt": mt})
+        self._plan(up=len(ups), bytes=sum(j["size"] for j in ups))
+        if self.stop.is_set():
+            return False
+        if ups:
+            ok &= self._run_jobs(ups, self._up_work, self._up_finish, self._up_failed)
         return ok
 
     @staticmethod
@@ -983,17 +1340,29 @@ class Engine:
             return False
         return time.time() - mt / 1e9 >= 2        # soubor se ještě nezapisuje
 
-    def _upload(self, rel, size, mt):
+    def _up_work(self, j):
+        if self.stop.is_set():
+            return None
+        rel = j["rel"]
         path = self.cfg.root / rel
         self._active(path, True)
         try:
-            it = self.g.upload(rel, path, lambda d, t: self._progress(rel, "up", d, t))
-            self._progress(rel, "up", size, size)
+            return self.g.upload(rel, path, lambda d, t: self._progress(rel, "up", d, t), self.lim_up)
         finally:
             self._active(path, False)
+
+    def _up_finish(self, j, it):
+        rel, size, mt = j["rel"], j["size"], j["mt"]
+        self._progress(rel, "up", size, size)
         h = it.get("file", {}).get("hashes", {})
         self.put({"id": it["id"], "parent_id": it["parentReference"]["id"], "name": it["name"], "is_dir": 0,
                   "size": it.get("size", size), "etag": it.get("eTag"),
                   "rhash": h.get("quickXorHash") or h.get("sha1Hash"), "lsize": size, "lmtime": mt})
         self.stats["up"] += 1
         self._hist("up", rel, size)
+        self._plan(done=1, bytes_done=size)
+
+    def _up_failed(self, j, e):
+        if e is not None:
+            self._err(j["rel"], e)
+        self._plan(done=1, bytes_done=j["size"])

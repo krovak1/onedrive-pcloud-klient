@@ -13,6 +13,9 @@ Verze: viz soubor `VERSION`. Licence: MIT (`LICENSE`).
 - přihlášení jménem a heslem na stránce Microsoftu přímo v okně aplikace (bez registrace aplikace)
 - obousměrná synchronizace: stahování, nahrávání, mazání, přesuny, velké soubory po částech
 - konflikty: obě verze zůstanou (lokální se uloží jako „… (konflikt datum)“)
+- paralelní přenosy a omezení rychlosti stahování a nahrávání
+- rozpoznání přejmenování a přesunu v počítači (soubor se znovu nenahrává)
+- okno pro řešení konfliktů: ponechat verzi, porovnat vedle sebe a sloučit textové verze
 - ochrana proti hromadnému mazání (víc než 25 položek a 30 %) – synchronizace se zastaví a ptá se
 - výběr složek (selektivní sync), okamžitá reakce na lokální změny, ikona v liště
 - GUI: Přehled, Průběh přenosů, Historie (trvalá, export CSV), Logy, Nastavení, tmavý i světlý motiv
@@ -129,14 +132,15 @@ Přihlašovací tokeny jsou v souboru `tokens.json` (na Linuxu s právy 600), ne
 bash run-tests.sh
 ```
 
-16 testů jádra: PKCE přihlášení a obnova tokenu, první stažení, obousměrné změny, přesuny, konflikty, velké soubory
+28 testů jádra: PKCE přihlášení a obnova tokenu, první stažení, obousměrné změny, přesuny, konflikty, velké soubory
 po částech, výběr složek, ochrana proti hromadnému mazání, historie a průběh přenosů. Bez internetu a bez účtu.
 
 ## Známá omezení
 
 - Žádné Files On-Demand (soubory jsou vždy celé na disku).
-- Lokální přejmenování se projeví jako smazání a nové nahrání.
-- Přenosy běží postupně, ne paralelně.
+- Přejmenování se rozpoznává podle velikosti a času změny; po úpravě souboru současně s přejmenováním (nebo při dvou
+  shodných souborech) se použije smazání a nové nahrání.
+- Porovnání a slučování konfliktů funguje u textových souborů v UTF-8 do 2 MB; ostatní lze jen otevřít a vybrat verzi.
 - Ověřeno proti simulovanému serveru; proti skutečnému Microsoftu se mohou projevit rozdíly
   (zejména u firemních účtů a SharePointu).
 - Aplikace používá veřejné ID aplikace open-source klienta abraunegg/onedrive. Pokud by ho Microsoft zablokoval,

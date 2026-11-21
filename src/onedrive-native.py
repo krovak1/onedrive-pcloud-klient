@@ -19,8 +19,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import odpages as P  # noqa: E402  (musí se importovat dřív než QApplication – kvůli WebEngine)
 import odwidgets as W  # noqa: E402
-from odcore import (IS_WIN, AuthError, Auth, Config, Engine, GraphError, NetError, dolphin_plugin_installed,  # noqa: E402
-                    log as core_log, setup_logging)
+from odcore import (IS_WIN, AuthError, Auth, Config, ConflictStore, Engine, GraphError, NetError,  # noqa: E402
+                    dolphin_plugin_installed, log as core_log, setup_logging)
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QRectF, Qt, QThread, QTimer, QUrl, pyqtSignal  # noqa: E402
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen, QPixmap  # noqa: E402
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
@@ -214,11 +214,14 @@ class Ctl(QObject):
     log_record = pyqtSignal(int, str, str)
     auth_changed = pyqtSignal()
     realtime_changed = pyqtSignal()
+    conflicts_changed = pyqtSignal(int)
 
     def __init__(self, cfg, auth, worker):
         super().__init__()
         self.cfg, self.auth, self.worker = cfg, auth, worker
         self.hist = P.HistoryDB(cfg.dir / "state.db")
+        self.conflicts = ConflictStore(cfg)
+        self.conflicts_count = 0
         self.meter = SpeedMeter()
         self.state = "noauth" if not auth.logged_in() else "syncing"
         self.plan = dict(down=0, up=0, done=0, bytes=0, bytes_done=0)
@@ -274,7 +277,19 @@ class Ctl(QObject):
             self._dolphin = (now, dolphin_plugin_installed())
         return self._dolphin[1]
 
+    def refresh_conflicts(self):
+        """Přepočítá počet čekajících konfliktů (stránka Konflikty, štítek v panelu, upozornění v přehledu)."""
+        try:
+            n = self.conflicts.count()
+        except Exception:  # noqa: BLE001  (databáze je zrovna zaneprázdněná)
+            return
+        if n != self.conflicts_count:
+            self.conflicts_count = n
+            self.conflicts_changed.emit(n)
+
     def _event(self, kind, path, size, note):
+        if kind == "conflict":
+            QTimer.singleShot(300, self.refresh_conflicts)
         if kind in ("up", "down") and path:
             self.complete.add(path)        # soubor je hotový, i kdyby chybělo poslední hlášení průběhu
         self.evt.emit(kind, path, size, note, time.time())
@@ -284,6 +299,7 @@ class Ctl(QObject):
                         (path + " – " if path else "") + (note or ""))
 
     def _cycle(self, stats):
+        self.refresh_conflicts()
         self.last_cycle = time.time()
         self.aborted = bool(stats.get("aborted"))
         self.cycle.emit(stats)
@@ -585,6 +601,7 @@ def main():
         status_act.setText(P.TEXTS.get(s, s))
         pause_act.setText("Pokračovat v synchronizaci" if worker.paused else "Pozastavit synchronizaci")
         wtimer.start()
+    ctl.refresh_conflicts()
     ctl.state_changed.connect(on_state)
     ctl.cycle.connect(lambda _s: rewatch())
     ctl.realtime_changed.connect(rewatch)

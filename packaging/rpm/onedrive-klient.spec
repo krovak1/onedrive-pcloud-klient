@@ -64,4 +64,4 @@ install -Dm644 %{SOURCE12} %{buildroot}%{_datadir}/onedrive-klient/dolphin/onedr
 
 %changelog
 * Sat Nov 07 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
-- Oprava ukazatele průběhu (98 %) a stlačeného seznamu změn, tlačítko pro instalaci pluginu pro Dolphin
+- Paralelní přenosy a omezení rychlosti, rozpoznání přejmenování, okno pro řešení konfliktů (porovnání a slučování)

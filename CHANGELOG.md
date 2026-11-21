@@ -1,5 +1,22 @@
 # Změny
 
+## 3.3.0 (2026-11-20)
+
+- **Paralelní přenosy:** soubory se stahují a nahrávají souběžně (výchozí 4, nastavitelné 1–8 v Nastavení → Synchronizace).
+  Síťová část běží ve vláknech, všechny změny stavu a databáze zůstávají v jednom vlákně, takže je to bezpečné.
+- **Omezení rychlosti:** zvlášť pro stahování a nahrávání (kB/s, 0 = bez omezení), sdílené mezi všemi souběžnými přenosy
+  a platí hned i uprostřed synchronizace.
+- **Rozpoznání lokálního přejmenování a přesunu:** soubor nebo složka, která se v počítači přejmenuje nebo přesune,
+  se na OneDrive přejmenuje/přesune jediným požadavkem a už se znovu nenahrává. Rozpoznává se podle velikosti a času změny;
+  u nejednoznačných případů (třeba dva stejné soubory) se použije dřívější postup smazání a nahrání.
+- **Okno pro řešení konfliktů:** nová stránka Konflikty (štítek s počtem v postranním panelu a upozornění v Přehledu).
+  Ke každému konfliktu lze ponechat svou verzi, verzi z OneDrive nebo obě, **porovnat** textové verze vedle sebe
+  se zvýrazněnými rozdíly a **sloučit** je (u každého rozdílu vybrat serverovou, místní nebo obě části).
+  Smazaná verze jde do koše. Řešení se zapisuje do historie.
+- **Oprava:** soubor smazaný v počítači dřív, než přišlo jeho vlastní nahrání v odpovědi serveru, se už nestahuje zpět.
+- **Oprava:** když se lokální soubor během stahování změní, nepřepíše se, ale uloží se jako konfliktní kopie.
+- Testy: 28 (nově paralelní přenosy, omezení rychlosti, přejmenování a přesuny, řešení konfliktů, souběh při stahování).
+
 ## 3.2.0 (2026-11-09)
 
 - **Sestavení:** instalátor pro Windows je nově v NSIS (`packaging/windows/installer.nsi`, česky a anglicky, bez práv správce,
