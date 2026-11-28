@@ -366,5 +366,19 @@ def t_token_from_web_session():
     assert auth.logged_in() and auth.email == "marek@example.com"
 
 
+@test
+def t_root_listing_fallback_when_recursive_refused():
+    F.put_file("Fb/a/b.txt", b"hluboko")
+    F.put_file("Fb/c.txt", b"x")
+    F.no_recursive_root = True
+    try:
+        cfg, auth, eng = env("fb")
+        eng.sync_once()
+    finally:
+        F.no_recursive_root = False
+    root = Path(cfg["sync_dir"])
+    assert (root / "Fb/a/b.txt").read_bytes() == b"hluboko" and (root / "Fb/c.txt").exists()
+
+
 print(f"\nVŠECH {len(passed)} TESTŮ PCLOUDU PROŠLO")
 shutil.rmtree(TMP, ignore_errors=True)

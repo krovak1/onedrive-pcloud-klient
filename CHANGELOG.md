@@ -1,5 +1,9 @@
 # Změny
 
+## 3.4.5 (2026-11-28)
+
+- **pCloud:** když server odmítne rekurzivní výpis kořene (chyba 1101), strom se načte složku po složce.
+
 ## 3.4.4 (2026-11-28)
 
 - **pCloud:** chybové hlášky teď uvádějí, který požadavek selhal (a log i jeho parametry bez tokenu); počáteční diffid se zjišťuje podle dokumentace (`diff last=0`).

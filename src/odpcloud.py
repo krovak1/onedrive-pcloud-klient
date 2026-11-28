@@ -331,13 +331,32 @@ class PCloudClient:
             if m.get("isfolder"):
                 PCloudClient._flatten(m.get("contents", []), out)
 
+    def _walk(self, items):
+        """Výpis stromu po složkách (několik dotazů souběžně)."""
+        from concurrent.futures import ThreadPoolExecutor
+        todo = [0]
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            while todo:
+                batch, todo = todo, []
+                for res in ex.map(lambda fid: self.call("listfolder", folderid=fid)["metadata"], batch):
+                    for m in res.get("contents", []):
+                        items.append(to_item(m))
+                        if m.get("isfolder"):
+                            todo.append(_num(m["id"]) if "folderid" not in m else m["folderid"])
+
     def delta(self, link=None):
         """Bez odkazu: celý strom (listfolder) + aktuální diffid. S odkazem: změny od posledního diffid."""
         if link is None:
             base = self._current_diffid()               # nejdřív diffid, potom výpis: změny mezi tím se jen zopakují
-            tree = self.call("listfolder", folderid=0, recursive=1)["metadata"]
             items = [{"id": "d0", "name": "root", "root": {}, "folder": {}}]
-            self._flatten(tree.get("contents", []), items)
+            try:
+                tree = self.call("listfolder", folderid=0, recursive=1)["metadata"]
+                self._flatten(tree.get("contents", []), items)
+            except GraphError as e:
+                if e.code != "1101":           # některé účty rekurzivní výpis kořene odmítají: projde se složku po složce
+                    raise
+                log.info("pCloud: rekurzivní výpis nejde, procházím složky postupně")
+                self._walk(items)
             return items, f"pc:{base}"
         diffid = int(str(link).split(":", 1)[1])
         last = {}                                        # id -> poslední událost (vytvoření i smazání v jedné dávce se sloučí)

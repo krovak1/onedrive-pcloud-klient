@@ -25,6 +25,7 @@ class Fake:
         self.users = {"marek@example.com": ("tajne", "eu")}      # heslo, oblast
         self.tokens = {}
         self.require_tfa = False
+        self.no_recursive_root = False
         self.throttle, self.inflight, self.max_inflight = 0, 0, 0
         self.uploads, self.renames = 0, 0
 
@@ -230,6 +231,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return err(2005, "Directory does not exist.")
             if method == "stat":
                 return {"result": 0, "metadata": F.meta_folder(did)}
+            if F.no_recursive_root and did == 0 and p.get("recursive") == "1":
+                return err(1101, "Invalid request.")
             return {"result": 0, "metadata": F.meta_folder(did, contents=True, recursive=p.get("recursive") == "1",
                                                            nofiles=p.get("nofiles") == "1")}
         if method == "diff":
