@@ -141,6 +141,26 @@ class PCloudAuth:
                                     "redirect_uri": self.REDIRECT, "state": state})
         return {"url": "https://my.pcloud.com/oauth2/authorize?" + q, "state": state, "redirect": self.REDIRECT}
 
+    def finish_token(self, token):
+        """Ověří přístupový token (např. z přihlášení na webu my.pcloud.com) a uloží ho."""
+        last = None
+        for host in (self.tok.get("host"),) + tuple(self.cfg["pcloud_hosts"] or HOSTS):
+            if not host:
+                continue
+            req = urllib.request.Request(f"{self.scheme}://{host}/userinfo?" + urllib.parse.urlencode({"auth": token}))
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    res = json.load(r)
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+                last = NetError(str(getattr(e, "reason", e)))
+                continue
+            if res.get("result") == 0:
+                with self.lock:
+                    self._store({"auth": token, "host": host, "email": res.get("email", "")})
+                return
+            last = AuthError(res.get("error") or "Token nebyl přijat.", reauth=False)
+        raise last or AuthError("Token nebyl přijat.", reauth=False)
+
     def finish_web(self, flow, url):
         frag = urllib.parse.parse_qs(urllib.parse.urlsplit(url).fragment or urllib.parse.urlsplit(url).query)
         f = {k: v[0] for k, v in frag.items()}

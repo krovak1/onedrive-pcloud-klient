@@ -6,5 +6,5 @@ python3 -B tests/test_odcore.py
 python3 -B tests/test_pcloud.py
 # zkouška GUI (potřebuje PyQt6; bez něj se přeskočí)
 if python3 -c "import PyQt6.QtWidgets" 2>/dev/null; then
-  QT_QPA_PLATFORM=offscreen python3 -B tests/test_gui_pcloud.py
+  QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu" QT_QPA_PLATFORM=offscreen python3 -B tests/test_gui_pcloud.py
 fi

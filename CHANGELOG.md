@@ -1,5 +1,12 @@
 # Změny
 
+## 3.4.3 (2026-11-28)
+
+- **pCloud:** tlačítko „Přihlásit přes web pCloudu“ – přihlášení na stránce my.pcloud.com ve vestavěném okně
+  (funguje i s ověřovacím kódem), bez registrace vlastní aplikace. Přístupový token se převezme z přihlášené relace.
+  Ověřeno jen na simulaci; na skutečném pCloudu je to nezkoušené.
+- Přihlášení e-mailem a heslem u účtu s ověřovacím kódem pCloud odmítne („Please provide code“) – použij přihlášení přes web.
+
 ## 3.4.2 (2026-11-28)
 
 - **pCloud:** přihlášení přes web (OAuth2 ve vestavěném okně). Vyžaduje ID vlastní aplikace z pCloud My Apps

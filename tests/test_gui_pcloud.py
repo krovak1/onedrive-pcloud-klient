@@ -76,5 +76,10 @@ win.centralWidget().show_page(P.PG_SET) if hasattr(win.centralWidget(), "show_pa
 pump(0.3)
 win.grab().save(str(TMP / "03-nastaveni.png"))
 assert [a["id"] for a in ctl.accounts()] == ["onedrive", "pcloud"] or True
+if P.HAVE_WEB:
+    dlg = P.PCloudWebDialog(odcore.make_auth(odcore.Config(TMP / "x")), win)
+    dlg.show()
+    pump(0.3)
+    dlg.close()
 worker.shutdown()
 print("GUI PCLOUD OK ->", TMP)

@@ -350,5 +350,21 @@ def t_web_login_token_flow():
         pass
 
 
+@test
+def t_token_from_web_session():
+    cfg = Config(TMP / "tok" / "conf")
+    cfg["provider"], cfg["pcloud_scheme"] = "pcloud", "http"
+    cfg["pcloud_hosts"] = [HOSTS["us"], HOSTS["eu"]]
+    auth = odcore.make_auth(cfg)
+    try:
+        auth.finish_token("neplatny-token")
+        raise AssertionError("neplatný token musí selhat")
+    except odcore.AuthError:
+        pass
+    F.tokens["cookie-token"] = "marek@example.com"
+    auth.finish_token("cookie-token")
+    assert auth.logged_in() and auth.email == "marek@example.com"
+
+
 print(f"\nVŠECH {len(passed)} TESTŮ PCLOUDU PROŠLO")
 shutil.rmtree(TMP, ignore_errors=True)

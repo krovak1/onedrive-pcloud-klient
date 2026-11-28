@@ -464,8 +464,11 @@ class Ctl(QObject):
         if not P.HAVE_WEB:
             cb(False, "Chybí vestavěný prohlížeč (python3-pyqt6-webengine).")
             return
-        self.cfg["pcloud_client_id"] = cid
-        ok = P.LoginDialog(self.auth, parent, pcloud=True).exec()
+        if cid:
+            self.cfg["pcloud_client_id"] = cid
+            ok = P.LoginDialog(self.auth, parent, pcloud=True).exec()
+        else:
+            ok = P.PCloudWebDialog(self.auth, parent).exec()
         if ok:
             self.auth_changed.emit()
             self.worker.wake()
