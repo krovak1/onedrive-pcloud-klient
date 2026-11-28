@@ -449,14 +449,14 @@ class Ctl(QObject):
         args = self._command_list() + ["--account", aid]
         subprocess.Popen(args, start_new_session=True)
 
-    def login_pcloud(self, email, password, cb):
+    def login_pcloud(self, email, password, cb, code=""):
         def finished(res, err):
             ok = not err
             if ok:
                 self.auth_changed.emit()
                 self.worker.wake()
             cb(ok, err)
-        self.login_thread = P.Task(lambda: self.auth.login(email, password))
+        self.login_thread = P.Task(lambda: self.auth.login(email, password, code))
         self.login_thread.result.connect(finished)
         self.login_thread.start()
 

@@ -94,7 +94,10 @@ def t_login_region_fallback_and_errors():
         a2.login(*PW)
         raise AssertionError("měl selhat na dvoufázovém ověření")
     except odcore.AuthError as e:
-        assert "dvoufázové" in str(e), str(e)
+        assert "dvoufázové" in str(e) and a2.need_code, str(e)
+        a2.login(*PW, code="123456")
+        assert a2.logged_in()
+        a2.logout()
     finally:
         F.require_tfa = False
     a2.login(*PW)

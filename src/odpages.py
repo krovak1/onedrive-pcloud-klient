@@ -42,7 +42,7 @@ def _p(text):
 def set_provider(name):
     global PNAME
     PNAME = name
-VERSION = "3.4.0"
+VERSION = "3.4.1"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -1913,6 +1913,12 @@ class LoginPage(Page):
             w.setVisible(self.pcloud)
             w.returnPressed.connect(self.login)
             card.lay.addWidget(w)
+        self.code = QLineEdit()
+        self.code.setPlaceholderText("Kód z ověřovací aplikace (dvoufázové ověření)")
+        self.code.setMinimumHeight(38)
+        self.code.setVisible(False)
+        self.code.returnPressed.connect(self.login)
+        card.lay.addWidget(self.code)
         self.btn = QPushButton("Přihlásit se" if self.pcloud else "Přihlásit se k Microsoft účtu")
         self.btn.setObjectName("primary")
         self.btn.setMinimumHeight(42)
@@ -1957,8 +1963,7 @@ class LoginPage(Page):
                 return
             self.msg.setText("")
             self.btn.setEnabled(False)
-            self.ctl.login_pcloud(self.email.text().strip(), self.passw.text(), self.done)
-            self.passw.clear()
+            self.ctl.login_pcloud(self.email.text().strip(), self.passw.text(), self.done, self.code.text().strip())
             return
         cid = self.cid.text().strip() if self.cid.isVisible() else ""
         if cid and not re.fullmatch(r"[0-9a-fA-F-]{36}", cid):
@@ -1973,6 +1978,13 @@ class LoginPage(Page):
 
     def done(self, ok, text):
         self.btn.setEnabled(True)
+        if not ok and getattr(self.ctl.auth, "need_code", False):
+            self.code.setVisible(True)
+            self.code.setFocus()
+            self.code.clear()
+        if ok:
+            self.passw.clear()
+            self.code.clear()
         self.msg.setText("" if ok else text)
 
 

@@ -210,8 +210,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             user = F.users.get(p["username"])
             if not user or user[0] != p.get("password") or user[1] != self.server.region:
                 return err(2000, "Log in failed.")
-            if F.require_tfa:
-                return err(1141, "Please provide tfa code.")
+            if F.require_tfa and p.get("tfa_code") != "123456":
+                return err(2297, "Please provide code.")
             tok = secrets.token_hex(16)
             F.tokens[tok] = p["username"]
             return {"result": 0, "auth": tok, "email": p["username"], "quota": 10 ** 12, "usedquota": 5 * 10 ** 9}

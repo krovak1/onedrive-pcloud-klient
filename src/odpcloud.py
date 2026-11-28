@@ -99,8 +99,11 @@ class PCloudAuth:
             json.dump(tok, f)
         tmp.replace(self.file)
 
-    def _userinfo(self, host, email_, password):
-        body = urllib.parse.urlencode({"getauth": 1, "username": email_, "password": password}).encode()
+    def _userinfo(self, host, email_, password, code=""):
+        q = {"getauth": 1, "username": email_, "password": password}
+        if code:        # dvoufázové ověření: pCloud název parametru nedokumentuje, posílají se běžné varianty
+            q.update({"code": code, "tfa_code": code, "tfacode": code})
+        body = urllib.parse.urlencode(q).encode()
         req = urllib.request.Request(f"{self.scheme}://{host}/userinfo", body,
                                      {"Content-Type": "application/x-www-form-urlencoded"})
         try:
@@ -114,6 +117,9 @@ class PCloudAuth:
         text = res.get("error", "")
         if code == 4000:
             raise AuthError("Příliš mnoho pokusů o přihlášení, zkus to za chvíli.")
+        if code == 2297 or "provide code" in text.lower() or "invalid code" in text.lower():
+            self.need_code = True
+            raise AuthError("Účet má dvoufázové ověření. Zadej šestimístný kód z ověřovací aplikace.", reauth=False)
         if code == 1141 or "tfa" in text.lower() or "two-factor" in text.lower() or "factor" in text.lower():
             raise AuthError("Účet má zapnuté dvoufázové ověření, které přihlášení jménem a heslem nepodporuje. "
                             "Vypni ho v nastavení pCloudu, nebo použij účet bez něj.")
@@ -121,15 +127,18 @@ class PCloudAuth:
             raise AuthError("Nesprávný e-mail nebo heslo.", reauth=False)
         raise AuthError(text or "Přihlášení se nezdařilo", reauth=False)
 
-    def login(self, email_, password):
+    need_code = False
+
+    def login(self, email_, password, code=""):
         """Zkusí obě oblasti pCloudu (USA a Evropa); účet je vždy jen v jedné z nich."""
         email_ = email_.strip()
         if not email_ or not password:
             raise AuthError("Zadej e-mail a heslo.")
         errors = []
+        self.need_code = False
         for host in (self.cfg["pcloud_hosts"] or HOSTS):
             try:
-                res = self._userinfo(host, email_, password)
+                res = self._userinfo(host, email_, password, code.strip())
             except AuthError as e:
                 errors.append(e)
                 continue

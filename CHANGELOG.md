@@ -1,5 +1,10 @@
 # Změny
 
+## 3.4.1 (2026-11-28)
+
+- **pCloud:** podpora dvoufázového ověření – po zadání e-mailu a hesla se zobrazí políčko pro kód z ověřovací aplikace.
+  Název parametru pCloud nedokumentuje, proto je to ověřeno jen na simulaci.
+
 ## 3.4.0 (2026-11-28)
 
 - **Podpora pCloudu:** přihlášení jen e-mailem a heslem (bez prohlížeče a portálů), obousměrná synchronizace
