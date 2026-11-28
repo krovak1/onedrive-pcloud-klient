@@ -553,6 +553,9 @@ def file_action(mode, path):
 def main():
     if len(sys.argv) == 3 and sys.argv[1] in ("--link", "--share"):
         sys.exit(file_action(sys.argv[1], sys.argv[2]))
+    if sys.platform == "win32":     # na Windows dělá GPU vykreslování ve WebEngine často bílé okno -> software
+        flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " --disable-gpu --disable-gpu-compositing").strip()
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(APP)

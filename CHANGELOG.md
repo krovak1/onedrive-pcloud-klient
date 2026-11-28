@@ -1,5 +1,12 @@
 # Změny
 
+## 4.1.1 (2026-11-28)
+
+- Windows: přihlašovací okno pCloudu už nezůstane bílé (softwarové vykreslování WebEngine, hlášení chyby načtení do okna a logu).
+- pCloud: webové přihlášení má trvalý profil, takže po vypršení tokenu se okno samo zavře; do logu se zapisuje cesta k tokenu.
+- `build-windows.bat` si umí nainstalovat Python a NSIS přes winget a kontroluje výstup PyInstalleru.
+- `installer.nsi`: cesty se zpětnými lomítky, srozumitelná chyba při spuštění bez sestavené aplikace.
+
 ## 4.1.0 (2026-11-28)
 
 - **Průzkumník Windows (pro obě aplikace):** v instalátoru jsou nové volitelné části – menu pravého tlačítka

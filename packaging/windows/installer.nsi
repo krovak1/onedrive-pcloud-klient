@@ -4,6 +4,10 @@
 ; Výstup:     dist\<cmd>-<verze>-setup.exe
 Unicode true
 
+; kořen projektu: build-windows.bat ho předá jako /DROOT="%CD%" (absolutní cesta); jinak se odvodí od skriptu
+!ifndef ROOT
+  !define ROOT "${__FILEDIR__}/../.."
+!endif
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
@@ -26,16 +30,16 @@ Unicode true
 !define EXE "${PROG}.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${KEYNAME}"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
-; kořen projektu: build-windows.bat ho předá jako /DROOT="%CD%" (absolutní cesta); jinak se odvodí od skriptu
-!ifndef ROOT
-  !define ROOT "${__FILEDIR__}/../.."
+!define SRCDIR "${ROOT}\dist-win\${PROG}"
+!define ICON "${ROOT}\assets\${PROG}.ico"
+!if /FileExists "${SRCDIR}\${EXE}"
+!else
+  !error "Chybí ${SRCDIR}\${EXE}. Instalátor se skládá z výstupu PyInstalleru: spusť build-windows.bat (sestaví aplikaci i instalátor), makensis samotný nestačí."
 !endif
-!define SRCDIR "${ROOT}/dist-win/${PROG}"
-!define ICON "${ROOT}/assets/${PROG}.ico"
-!define LICENSEFILE "${ROOT}/LICENSE"
+!define LICENSEFILE "${ROOT}\LICENSE"
 
 Name "${APPNAME}"
-OutFile "${ROOT}/dist/${PROG}-${VERSION}-setup.exe"
+OutFile "${ROOT}\dist\${PROG}-${VERSION}-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APPNAME}"
 InstallDirRegKey HKCU "${UNINSTKEY}" "InstallLocation"
 RequestExecutionLevel user
@@ -93,7 +97,7 @@ Section "$(SEC_MAIN)" SecMain
   nsExec::Exec 'taskkill /F /IM ${EXE}'
   Sleep 600
   RMDir /r "$INSTDIR\_internal"
-  File /r "${SRCDIR}/*.*"
+  File /r "${SRCDIR}\*.*"
   File "${ICON}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -137,10 +141,10 @@ SectionEnd
 ; ---- Průzkumník: overlay ikony (COM knihovna se registruje do HKLM, proto UAC)
 Section "$(SEC_OVERLAY)" SecOverlay
   SetOutPath "$INSTDIR"
-  File "${ROOT}/explorer/bin/${BRAND}/${PLUGIN}.dll"
-  File "${ROOT}/explorer/bin/overlay-synced.ico"
-  File "${ROOT}/explorer/bin/overlay-syncing.ico"
-  File "${ROOT}/explorer/bin/overlay-error.ico"
+  File "${ROOT}\explorer\bin\${BRAND}\${PLUGIN}.dll"
+  File "${ROOT}\explorer\bin\overlay-synced.ico"
+  File "${ROOT}\explorer\bin\overlay-syncing.ico"
+  File "${ROOT}\explorer\bin\overlay-error.ico"
   ; 32bitový instalátor musí na 64bitovém Windows použít „sysnative“, jinak spustí 32bitový regsvr32
   StrCpy $0 "$SYSDIR\regsvr32.exe"
   IfFileExists "$WINDIR\sysnative\regsvr32.exe" 0 +2

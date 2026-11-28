@@ -28,7 +28,7 @@ except ImportError:
 
 import odwidgets as W
 from odbrand import BRAND  # noqa: E402
-from odcore import SCHEMA, build_merged, diff_segments, read_text
+from odcore import CONF_DIR, SCHEMA, build_merged, diff_segments, read_text
 from odwidgets import (BarChart, C, Card, Donut, Dot, IconLabel, RoundIcon, StatusRing, Toggle, hline, icon,
                        kind_style, label)
 
@@ -38,7 +38,7 @@ PNAME = BRAND["service"]                # OneDrive | pCloud
 
 def _p(text):
     return text.replace("OneDrive", PNAME)
-VERSION = "4.1.0"
+VERSION = "4.1.1"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -259,6 +259,21 @@ class HistoryModel(QAbstractTableModel):
 
 # ---------------------------------------------------------------- přihlášení ve vestavěném okně
 if HAVE_WEB:
+
+    def web_diagnostics(view, page, info, log=logging.getLogger("onedrive")):
+        """Při bílé stránce aspoň zjistit proč: chyba načtení / pád procesu WebEngine se zapíše do logu a ukáže v okně."""
+        def loaded(ok):
+            if not ok:
+                log.warning("WebEngine: stránku se nepodařilo načíst: %s", view.url().toString())
+                info.setText("Stránku se nepodařilo načíst (zkontroluj připojení k internetu). Zkus to znovu nebo se přihlas e-mailem a heslem.")
+        def crashed(status, code):
+            log.error("WebEngine: vykreslovací proces skončil (%s, kód %s)", status, code)
+            info.setText("Webové okno selhalo. Zavři ho a přihlas se e-mailem a heslem, případně přes vlastní client ID.")
+        page.loadFinished.connect(loaded)
+        page.renderProcessTerminated.connect(crashed)
+        page.javaScriptConsoleMessage = lambda lvl, msg, line, src: log.debug("web: %s (%s:%s)", msg, src, line)
+    
+
     class LoginPageWeb(QWebEnginePage):
         captured = pyqtSignal(str)
         marker = "/oauth2/nativeclient"
@@ -289,6 +304,7 @@ if HAVE_WEB:
             self.view = QWebEngineView(self)
             self.view.setPage(self.page)
             lay.addWidget(self.view, 1)
+            web_diagnostics(self.view, self.page, self.info)
             self.restart()
 
         def restart(self):
@@ -332,16 +348,26 @@ if HAVE_WEB:
             self.resize(560, 740)
             lay = QVBoxLayout(self)
             lay.setContentsMargins(0, 0, 0, 0)
-            self.info = label("Přihlas se na stránce pCloudu. Okno se zavře samo.", "muted", True)
+            self.info = label("Přihlas se na stránce pCloudu. Okno se zavře samo (příště už přihlášení pamatuje).", "muted", True)
             self.info.setContentsMargins(16, 12, 16, 8)
             lay.addWidget(self.info)
-            self.profile = QWebEngineProfile(self)      # soukromý profil, nic se neukládá
+            # trvalý profil: web pCloudu zůstane přihlášený, takže po vypršení tokenu stačí okno otevřít a samo se zavře
+            self.profile = QWebEngineProfile("pcloud-web", self)
+            try:
+                store = CONF_DIR / "webprofile"
+                store.mkdir(parents=True, exist_ok=True)
+                self.profile.setPersistentStoragePath(str(store))
+                self.profile.setCachePath(str(store / "cache"))
+                self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies)
+            except OSError:
+                pass
             self.profile.cookieStore().cookieAdded.connect(self.on_cookie)
             self.profile.cookieStore().loadAllCookies()
             self.page = QWebEnginePage(self.profile, self)
             self.view = QWebEngineView(self)
             self.view.setPage(self.page)
             lay.addWidget(self.view, 1)
+            web_diagnostics(self.view, self.page, self.info)
             self.view.load(QUrl("https://my.pcloud.com/"))
 
         def on_cookie(self, c):

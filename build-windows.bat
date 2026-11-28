@@ -6,7 +6,17 @@ cd /d "%~dp0"
 set /p VERSION=<VERSION
 where python >nul 2>nul
 if errorlevel 1 (
-  echo Python 3.10+ nenalezen. Nainstaluj ho z python.org a zaskrtni "Add python.exe to PATH".
+  echo Python nenalezen - zkousim ho nainstalovat pres winget...
+  where winget >nul 2>nul
+  if errorlevel 1 (
+    echo winget neni k dispozici. Nainstaluj Python 3.12 z python.org ^(zaskrtni "Add python.exe to PATH"^) a spust skript znovu.
+    if not defined CI pause
+    exit /b 1
+  )
+  winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+  echo.
+  echo Python byl nainstalovan. Zavri toto okno a spust build-windows.bat znovu ^(aby se nacetla nova cesta PATH^).
+  if not defined CI pause
   exit /b 1
 )
 if not exist .venv-win (
@@ -25,6 +35,15 @@ set MAKENSIS=
 where makensis >nul 2>nul && set MAKENSIS=makensis
 if not defined MAKENSIS if exist "%ProgramFiles(x86)%\NSIS\makensis.exe" set MAKENSIS="%ProgramFiles(x86)%\NSIS\makensis.exe"
 if not defined MAKENSIS if exist "%ProgramFiles%\NSIS\makensis.exe" set MAKENSIS="%ProgramFiles%\NSIS\makensis.exe"
+if not defined MAKENSIS (
+  where winget >nul 2>nul
+  if not errorlevel 1 (
+    echo NSIS nenalezen - instaluji pres winget...
+    winget install -e --id NSIS.NSIS --accept-package-agreements --accept-source-agreements
+    if exist "%ProgramFiles(x86)%\NSIS\makensis.exe" set MAKENSIS="%ProgramFiles(x86)%\NSIS\makensis.exe"
+    if not defined MAKENSIS if exist "%ProgramFiles%\NSIS\makensis.exe" set MAKENSIS="%ProgramFiles%\NSIS\makensis.exe"
+  )
+)
 
 set F_ONEDRIVE=
 set F_PCLOUD=
@@ -64,6 +83,10 @@ echo === %2 %VERSION% - sestaveni pro Windows ===
 set ODBRAND=%1
 pyinstaller --noconfirm --distpath dist-win --workpath build-win\%1 packaging\windows\app.spec
 if errorlevel 1 exit /b 1
+if not exist dist-win\%2\%2.exe (
+  echo CHYBA: PyInstaller nevytvoril dist-win\%2\%2.exe
+  exit /b 1
+)
 echo Aplikace: dist-win\%2\%2.exe
 powershell -NoProfile -Command "Compress-Archive -Path 'dist-win\%2' -DestinationPath 'dist\%2-%VERSION%-windows-portable.zip' -Force"
 if errorlevel 1 exit /b 1

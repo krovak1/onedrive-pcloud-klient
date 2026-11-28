@@ -60,6 +60,7 @@ class PCloudAuth:
             self.tok = json.loads(self.file.read_text())
         except (OSError, ValueError):
             self.tok = {}
+        log.info("pCloud: soubor s tokenem %s, přihlášen: %s", self.file, bool(self.tok.get("auth")))
 
     @property
     def scheme(self):
