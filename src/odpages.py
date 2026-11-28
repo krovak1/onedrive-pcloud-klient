@@ -42,7 +42,7 @@ def _p(text):
 def set_provider(name):
     global PNAME
     PNAME = name
-VERSION = "3.4.3"
+VERSION = "3.4.4"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",

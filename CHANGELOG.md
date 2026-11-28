@@ -1,5 +1,9 @@
 # Změny
 
+## 3.4.4 (2026-11-28)
+
+- **pCloud:** chybové hlášky teď uvádějí, který požadavek selhal (a log i jeho parametry bez tokenu); počáteční diffid se zjišťuje podle dokumentace (`diff last=0`).
+
 ## 3.4.3 (2026-11-28)
 
 - **pCloud:** tlačítko „Přihlásit přes web pCloudu“ – přihlášení na stránce my.pcloud.com ve vestavěném okně

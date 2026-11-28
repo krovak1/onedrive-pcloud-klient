@@ -264,7 +264,9 @@ class PCloudClient:
             if code in (4000, 5000, 5001) and attempt < 4:       # omezení počtu požadavků / chyba serveru: zkusit znovu
                 time.sleep(min(2 ** attempt * 2, 30))
                 continue
-            self._raise(code, res.get("error", ""))
+            shown = {k: v for k, v in params.items() if k not in ("auth", "password")}
+            log.warning("pCloud %s selhalo: %s %s (parametry: %s)", method, code, res.get("error", ""), shown)
+            self._raise(code, f'{method}: {res.get("error", "")}')
         raise NetError("Příliš mnoho pokusů")
 
     @staticmethod
@@ -320,7 +322,7 @@ class PCloudClient:
 
     # --- změny
     def _current_diffid(self):
-        return int(self.call("diff", last=1).get("diffid", 0))
+        return int(self.call("diff", last=0).get("diffid", 0))
 
     @staticmethod
     def _flatten(contents, out):

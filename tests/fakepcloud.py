@@ -237,6 +237,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ents = F.events[-int(p["last"]):] if int(p["last"]) > 0 else []
             else:
                 ents = [e for e in F.events if e["diffid"] > int(p.get("diffid", 0))][:int(p.get("limit", 1000))]
+            if "last" in p:         # skutečný server vrací vždy poslední diffid (i pro last=0)
+                return {"result": 0, "diffid": F.events[-1]["diffid"] if F.events else 0, "entries": ents}
             return {"result": 0, "diffid": ents[-1]["diffid"] if ents else int(p.get("diffid", 0)), "entries": ents}
         if method == "getfilelink":
             fid = int(p["fileid"])
