@@ -67,3 +67,53 @@ for name, c1, c2, c3 in BRANDS:
     except ImportError:
         print("PNG vygenerováno; pro .ico nainstaluj Pillow (pip install pillow)")
 print("ikony vygenerovány")
+
+
+# --- malé ikony pro overlay v Průzkumníku Windows (odznak vlevo dole na průhledném pozadí)
+from PyQt6.QtGui import QImage, QPainter, QPen, QPainterPath, QColor  # noqa: E402
+from PyQt6.QtCore import Qt, QPointF, QRectF  # noqa: E402
+
+
+def overlay(name, color, glyph):
+    S = 256
+    img = QImage(S, S, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    r = QRectF(8, 112, 136, 136)
+    p.setBrush(QColor("white"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(r.adjusted(-6, -6, 6, 6))
+    p.setBrush(QColor(color))
+    p.drawEllipse(r)
+    pen = QPen(QColor("white"), 17, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    c = r.center()
+    path = QPainterPath()
+    if glyph == "check":
+        path.moveTo(c.x() - 34, c.y() + 2)
+        path.lineTo(c.x() - 9, c.y() + 28)
+        path.lineTo(c.x() + 36, c.y() - 26)
+        p.drawPath(path)
+    elif glyph == "sync":
+        p.drawArc(QRectF(c.x() - 36, c.y() - 36, 72, 72), 40 * 16, 250 * 16)
+        p.setBrush(QColor("white"))
+        p.setPen(Qt.PenStyle.NoPen)
+        tri = QPainterPath()
+        tri.moveTo(c.x() + 44, c.y() - 22)
+        tri.lineTo(c.x() + 44, c.y() + 10)
+        tri.lineTo(c.x() + 14, c.y() - 4)
+        p.drawPath(tri)
+    else:
+        p.drawLine(QPointF(c.x() - 24, c.y() - 24), QPointF(c.x() + 24, c.y() + 24))
+        p.drawLine(QPointF(c.x() + 24, c.y() - 24), QPointF(c.x() - 24, c.y() + 24))
+    p.end()
+    img.save(str(here / f"{name}.png"))
+    from PIL import Image
+    Image.open(here / f"{name}.png").save(here / f"{name}.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])
+    (here / f"{name}.png").unlink()
+
+
+overlay("overlay-synced", "#2ea44f", "check")
+overlay("overlay-syncing", "#2b88d8", "sync")
+overlay("overlay-error", "#e5484d", "x")

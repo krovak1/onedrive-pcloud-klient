@@ -1,5 +1,14 @@
 # Změny
 
+## 4.1.0 (2026-11-28)
+
+- **Průzkumník Windows (pro obě aplikace):** v instalátoru jsou nové volitelné části – menu pravého tlačítka
+  (*Zkopírovat odkaz ke sdílení*, *Otevřít na webu*) a overlay ikony stavu synchronizace (COM knihovna
+  `onedriveoverlay.dll` / `pcloudoverlay.dll`, registrace přes UAC). Aplikace na Windows zapisuje stav do
+  `%LOCALAPPDATA%\<onedrive-gui|pcloud-gui>\state.json` a Průzkumníku posílá oznámení o změně.
+- Windows: akce z menu (`--share`, `--link`) fungují i ve Windows (schránka, oznámení); Nastavení ukazuje stav integrace s Průzkumníkem.
+- Instalátory NSIS pro obě aplikace jsou ověřené kompilací; na skutečném Windows nezkoušené.
+
 ## 4.0.0 (2026-11-28)
 
 - **Dvě samostatné aplikace:** OneDrive Klient a pCloud Klient. Společný kód, ale každá má vlastní program

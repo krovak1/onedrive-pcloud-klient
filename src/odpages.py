@@ -38,7 +38,7 @@ PNAME = BRAND["service"]                # OneDrive | pCloud
 
 def _p(text):
     return text.replace("OneDrive", PNAME)
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -1464,6 +1464,26 @@ class LogsPage(Page):
         self.info.setText("")
 
 
+def explorer_status():
+    """(menu pravého tlačítka, overlay ikony) – zjištění z registru Windows."""
+    try:
+        import winreg
+    except ImportError:
+        return False, False
+    key = BRAND["winkey"]
+
+    def exists(root, path):
+        try:
+            winreg.CloseKey(winreg.OpenKey(root, path, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY))
+            return True
+        except OSError:
+            return False
+    menu = exists(winreg.HKEY_CURRENT_USER, rf"Software\Classes\*\shell\{key}")
+    overlay = exists(winreg.HKEY_LOCAL_MACHINE,
+                     rf"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers\  {key}1Synced")
+    return menu, overlay
+
+
 # ---------------------------------------------------------------- instalace pluginu pro Dolphin
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
@@ -1806,6 +1826,13 @@ class SettingsPage(Page):
             sys_rows.append(setting_row("Integrace s Dolphinem (KDE)",
                                         "Volitelný plugin pro overlay ikony. Menu „Sdílený odkaz“ funguje i bez něj.",
                                         self.dolphin_w))
+        if _sys.platform.startswith("win"):
+            menu_on, overlay_on = explorer_status()
+            st = label(("menu: ano" if menu_on else "menu: ne") + " · " + ("overlay ikony: ano" if overlay_on else "overlay ikony: ne"), "small")
+            st.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            sys_rows.append(setting_row("Integrace s Průzkumníkem",
+                                        "Menu pravého tlačítka (sdílený odkaz) a overlay ikony stavu. Instalují se spolu s "
+                                        "aplikací; chybějící část doinstaluješ spuštěním instalátoru znovu.", st))
         section("Systém", sys_rows)
 
         # pokročilé

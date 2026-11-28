@@ -26,22 +26,37 @@ where makensis >nul 2>nul && set MAKENSIS=makensis
 if not defined MAKENSIS if exist "%ProgramFiles(x86)%\NSIS\makensis.exe" set MAKENSIS="%ProgramFiles(x86)%\NSIS\makensis.exe"
 if not defined MAKENSIS if exist "%ProgramFiles%\NSIS\makensis.exe" set MAKENSIS="%ProgramFiles%\NSIS\makensis.exe"
 
+set F_ONEDRIVE=
+set F_PCLOUD=
 if "%~1"=="" (
   call :build onedrive onedrive-klient
-  if errorlevel 1 exit /b 1
+  if errorlevel 1 set F_ONEDRIVE=1
   call :build pcloud pcloud-klient
-  if errorlevel 1 exit /b 1
+  if errorlevel 1 set F_PCLOUD=1
 ) else if "%~1"=="pcloud" (
   call :build pcloud pcloud-klient
-  if errorlevel 1 exit /b 1
+  if errorlevel 1 set F_PCLOUD=1
 ) else (
   call :build onedrive onedrive-klient
-  if errorlevel 1 exit /b 1
+  if errorlevel 1 set F_ONEDRIVE=1
 )
 echo.
+echo ===== Vysledek =====
+if exist dist\*.exe dir /b dist\*.exe
+if exist dist\*.zip dir /b dist\*.zip
+if defined F_ONEDRIVE echo CHYBA: OneDrive Klient se nepodarilo sestavit - viz hlaseni vyse.
+if defined F_PCLOUD echo CHYBA: pCloud Klient se nepodarilo sestavit - viz hlaseni vyse.
+if defined F_ONEDRIVE goto failed
+if defined F_PCLOUD goto failed
 echo Hotovo, vysledky jsou ve slozce dist\
+if not defined CI pause
 endlocal
 exit /b 0
+
+:failed
+if not defined CI pause
+endlocal
+exit /b 1
 
 :build
 rem %1 = onedrive|pcloud, %2 = nazev programu

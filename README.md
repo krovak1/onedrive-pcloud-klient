@@ -53,6 +53,7 @@ src/                         zdrojové kódy aplikace (Python 3 + PyQt6)
 tests/                       testy proti simulovanému Microsoft Graph a pCloud serveru + zkouška GUI
 dolphin/                     plugin pro Dolphin (C++, KDE Frameworks 6) + menu – OneDrive
 dolphin-pcloud/              totéž pro pCloud
+explorer/                    doplněk pro Průzkumníka Windows (overlay ikony – C++ COM knihovna, hotové DLL v bin/, překlad build.sh)
 assets/                      ikony (svg, png, ico) a skript make_icons.py, který je vygeneruje
 packaging/
   brands/                      profily obou aplikací (názvy balíčků, spouštěče, pluginy)
@@ -119,6 +120,22 @@ Na Fedoře před tím: `sudo dnf install cmake extra-cmake-modules gcc-c++ kf6-r
 Po instalaci restartuj Dolphin (`kquitapp6 dolphin; dolphin &`).
 
 ## Windows
+
+### Integrace s Průzkumníkem
+
+Instalátor (NSIS) nabízí dvě volitelné části, pro každou aplikaci zvlášť:
+
+- **Menu pravého tlačítka** – podmenu „OneDrive Klient“ / „pCloud Klient“ u souborů a složek: *Zkopírovat odkaz ke sdílení*
+  a *Otevřít na webu*. Zapisuje se jen do registru aktuálního uživatele, nepotřebuje práva správce.
+  (Ve Windows 11 je v klasickém menu, tedy po kliknutí na „Zobrazit další možnosti“.)
+- **Overlay ikony stavu** (zelená = synchronizováno, modrá = probíhá, červená = chyba) – malá COM knihovna
+  (`onedriveoverlay.dll` / `pcloudoverlay.dll`), kterou instalátor zaregistruje pomocí `regsvr32` s výzvou UAC.
+  Ikony se objeví po restartu Průzkumníka. Windows načítá jen prvních 15 overlay ikon systému, takže při
+  více nainstalovaných klientech (OneDrive, Dropbox…) se nemusí zobrazit; názvy začínají mezerami kvůli vyšší prioritě.
+
+Knihovny se překládají cross-překladačem na Linuxu: `bash explorer/build.sh` (vyžaduje `g++` a `mingw-w64`);
+hotová DLL jsou v repozitáři v `explorer/bin/`. Logika ikon se zkouší testem `explorer/test_logic.cpp`.
+
 
 Kód je pro Windows upravený (cesty v `%APPDATA%`, autostart přes registr, Koš přes `send2trash`,
 sdílení instance přes lokální socket). **Windows verzi jsem ale nemohl sestavit ani vyzkoušet přímo na Windows**,

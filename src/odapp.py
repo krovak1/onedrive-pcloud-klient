@@ -31,7 +31,10 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon  # noqa: E402
 APP = P.APP
 AUTOSTART = Path.home() / ".config/autostart" / f"{BRAND['cmd']}.desktop"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"          # autostart na Windows
-STATE_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / BRAND["state"]      # čte Dolphin overlay plugin
+if IS_WIN:      # čte overlay plugin pro Průzkumníka (explorer/overlay.cpp)
+    STATE_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / BRAND["state"]
+else:           # čte overlay plugin pro Dolphin
+    STATE_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / BRAND["state"]
 STATE_FILE = STATE_DIR / "state.json"
 
 
@@ -486,6 +489,17 @@ def show_instance():
 
 # ---------------------------------------------------------------- CLI pro Dolphin
 def notify_cli(msg):
+    if IS_WIN:
+        try:
+            import ctypes
+            box = getattr(ctypes.windll.user32, "MessageBoxTimeoutW", None)
+            if box:
+                box(0, msg, APP, 0x40, 0, 3500)          # MB_ICONINFORMATION, sám zmizí po 3,5 s
+            else:
+                ctypes.windll.user32.MessageBoxW(0, msg, APP, 0x40)
+        except Exception:  # noqa: BLE001
+            pass
+        return
     if shutil.which("notify-send"):
         subprocess.run(["notify-send", "-i", "folder-cloud", APP, msg])
 
@@ -606,8 +620,21 @@ def main():
     # --- stav pro Dolphin overlay plugin
     cur = {"state": "noauth", "active": set()}
 
+    shell_paths = {"old": set()}
+
+    def win_refresh(paths):
+        """Řekne Průzkumníkovi, ať překreslí overlay ikony u změněných položek."""
+        try:
+            import ctypes
+            notify = ctypes.windll.shell32.SHChangeNotify
+            for path in list(paths)[:300]:
+                notify(0x00002000, 0x0005, ctypes.c_wchar_p(path), None)        # SHCNE_UPDATEITEM, SHCNF_PATHW
+                notify(0x00001000, 0x0005, ctypes.c_wchar_p(path), None)        # SHCNE_UPDATEDIR
+        except Exception:  # noqa: BLE001
+            pass
+
     def write_state(state, active):
-        if IS_WIN or not ctl.dolphin_active():      # stav se zapisuje jen pro nainstalovaný plugin pro Dolphin
+        if not IS_WIN and not ctl.dolphin_active():     # na Linuxu jen pro nainstalovaný plugin pro Dolphin
             return
         try:
             STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -615,6 +642,10 @@ def main():
             tmp.write_text(json.dumps({"root": str(cfg.root), "state": {"offline": "paused"}.get(state, state),
                                        "syncing": sorted(active)}))
             tmp.replace(STATE_FILE)
+            if IS_WIN:
+                changed = {str(cfg.root)} | set(active) | shell_paths["old"]
+                shell_paths["old"] = set(active)
+                win_refresh(changed)
         except OSError:
             pass
     wtimer = QTimer()
