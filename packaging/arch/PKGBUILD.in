@@ -1,0 +1,19 @@
+# Maintainer: Marek Chromý <noreply@example.com>
+pkgname=@CMD@
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='@SUMMARY@'
+arch=('any')
+url='https://github.com/krovak1/onedrive-klient'
+license=('MIT')
+depends=('python' 'python-pyqt6' 'python-pyqt6-webengine')
+optdepends=('wl-clipboard: kopírování sdílených odkazů'
+            'libnotify: oznámení z menu Dolphinu'
+            'glib2: přesun smazaných souborů do koše'
+            '@CMD@-dolphin: overlay ikony v Dolphinu')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cp -a "$pkgname-$pkgver/usr" "$pkgdir/usr"
+}

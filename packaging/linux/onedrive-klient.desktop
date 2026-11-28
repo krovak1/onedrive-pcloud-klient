@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=OneDrive Klient
-GenericName=Synchronizace OneDrive
-Comment=Samostatný klient OneDrive s ikonou v liště
-Exec=onedrive-klient
-Icon=onedrive-klient
-Categories=Network;FileTransfer;
-StartupNotify=false

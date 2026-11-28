@@ -16,7 +16,8 @@ THEMES = {
 # barva služby: pCloud je oranžový, aby se okna a ikony jednotlivých účtů nepletly
 PROVIDER_ACCENT = {"pcloud": {"dark": dict(accent="#ff8a2b", accent2="#e97712", sel="#3a2a1a"),
                               "light": dict(accent="#e8731a", accent2="#c75f0e", sel="#ffeedd")}}
-PROVIDER = {"name": "onedrive"}
+from odbrand import BRAND  # noqa: E402
+PROVIDER = {"name": BRAND["provider"]}
 C = dict(THEMES["dark"])          # aktuální barvy (jeden sdílený slovník)
 
 

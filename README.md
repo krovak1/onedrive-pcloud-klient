@@ -1,10 +1,15 @@
-# OneDrive Klient
+# OneDrive Klient a pCloud Klient
 
 https://github.com/krovak1/onedrive-klient
 
-Samostatný klient OneDrive pro Linux (a Windows) s moderním GUI. Vlastní OAuth2 přihlášení
-(PKCE, přímo v okně aplikace) a vlastní obousměrná synchronizace přes Microsoft Graph.
-Nepotřebuje žádný externí engine.
+Dvě samostatné aplikace pro Linux (a Windows) se stejným moderním GUI a společným kódem. Každá má vlastní
+program, ikonu (OneDrive modrá, pCloud oranžová), nastavení, historii, logy, balíčky a plugin pro Dolphin;
+můžeš nainstalovat jen jednu nebo obě a běží nezávisle.
+
+- **OneDrive Klient** – vlastní OAuth2 přihlášení (PKCE, přímo v okně aplikace) a obousměrná synchronizace přes Microsoft Graph.
+- **pCloud Klient** – přihlášení e-mailem a heslem nebo přes web pCloudu a obousměrná synchronizace přes API pCloudu.
+
+Nepotřebují žádný externí engine.
 
 Verze: viz soubor `VERSION`. Licence: MIT (`LICENSE`).
 
@@ -21,13 +26,13 @@ Verze: viz soubor `VERSION`. Licence: MIT (`LICENSE`).
 - GUI: Přehled, Průběh přenosů, Historie (trvalá, export CSV), Logy, Nastavení, tmavý i světlý motiv
 - Linux/KDE: volitelně overlay ikony stavu (plugin) a menu „Sdílený odkaz“ v Dolphinu – aplikace funguje i bez pluginu
 
-## pCloud
+## pCloud Klient
 
-Vedle OneDrivu umí aplikace synchronizovat i **pCloud**. V Nastavení → Služby a účty zvol *Přidat pCloud*, otevři
-nový účet a přihlas se jen e-mailem a heslem. Složka se synchronizuje do `~/pCloud` (Windows `pCloud-Klient`).
-Každý účet běží jako samostatná instance (`onedrive-klient --account pcloud`) s vlastní ikonou v liště, nastavením,
-historií a logy. Heslo jde pouze na servery pCloudu, ukládá se jen přístupový token. Evropská a americká oblast se
-pozná sama. Účty s dvoufázovým ověřením se nepodporují. Funkce byla ověřena proti simulovanému API, ne proti živému účtu.
+Přihlášení: e-mail a heslo, nebo tlačítko **Přihlásit přes web pCloudu** (nutné, pokud pCloud po heslu žádá ověřovací kód).
+Složka se synchronizuje do `~/pCloud` (Windows `pCloud-Klient`). Heslo jde pouze na servery pCloudu, ukládá se jen
+přístupový token (`pcloud-token.json`, práva 600). Evropská a americká oblast se pozná sama.
+Pokud jsi pCloud používal ve verzi 3.4 (jako druhý účet OneDrive Klienta), pCloud Klient při prvním spuštění
+převezme přihlášení i stav a nic se nestahuje znovu.
 
 ## Struktura složky
 
@@ -35,25 +40,31 @@ pozná sama. Účty s dvoufázovým ověřením se nepodporují. Funkce byla ov�
 VERSION                      číslo verze (z něj vycházejí všechny balíčky)
 CHANGELOG.md                 seznam změn
 src/                         zdrojové kódy aplikace (Python 3 + PyQt6)
+  odbrand.py                   profil aplikace (OneDrive Klient / pCloud Klient): názvy, složky, plugin
   odcore.py                    jádro: OAuth2, Graph API, synchronizační engine (jen standardní knihovna)
+  odpcloud.py                  pCloud: přihlášení a klient API
   odwidgets.py                 motiv, ikony kreslené kódem, vlastní widgety
   odpages.py                   stránky a dialogy GUI
   install-dolphin-plugin.sh    pomocný skript pro tlačítko „Instalovat plugin“ (běží s právy správce)
-  onedrive-native.py           hlavní program (okno, ikona v liště, vlákno synchronizace, CLI)
+  odapp.py                     společný program (okno, ikona v liště, vlákno synchronizace, CLI)
+  onedrive-native.py           spouštěč OneDrive Klienta
+  pcloud-klient.py             spouštěč pCloud Klienta
   requirements*.txt            závislosti pro pip
-tests/                       testy jádra proti simulovanému Microsoft Graph / OAuth serveru
-dolphin/                     plugin pro Dolphin (C++, KDE Frameworks 6) + menu
+tests/                       testy proti simulovanému Microsoft Graph a pCloud serveru + zkouška GUI
+dolphin/                     plugin pro Dolphin (C++, KDE Frameworks 6) + menu – OneDrive
+dolphin-pcloud/              totéž pro pCloud
 assets/                      ikony (svg, png, ico) a skript make_icons.py, který je vygeneruje
 packaging/
-  linux/                       spouštěč, .desktop soubory
+  brands/                      profily obou aplikací (názvy balíčků, spouštěče, pluginy)
+  linux/                       šablony spouštěče a .desktop souboru
   deb/                         build-deb.sh, build-dolphin-deb.sh
   rpm/                         spec soubory, build-rpm.sh
   arch/                        PKGBUILD (Arch/Manjaro), build-arch.sh
   windows/                     PyInstaller spec, NSIS instalátor (installer.nsi), run-from-source.bat
-build-linux.sh               sestaví DEB + RPM + SRPM pluginu do dist/
-build-windows.bat            sestaví Windows aplikaci a instalátor
+build-linux.sh               sestaví DEB + RPM + SRPM pluginu obou aplikací do dist/
+build-windows.bat            sestaví Windows aplikace a instalátory (obě, nebo jen `onedrive` / `pcloud`)
 run-tests.sh                 spustí testy
-run-from-source.sh           spustí aplikaci ze zdrojů bez instalace
+run-from-source.sh           spustí aplikaci ze zdrojů bez instalace (`onedrive` nebo `pcloud`)
 dist/                        hotové balíčky (DEB, RPM, SRPM a zdrojový balíček pluginu, zdrojový tarball celého projektu)
 legacy/                      starší verze 1.x (nadstavba nad abraunegg/onedrive) – už se nepoužívá
 .github/workflows/build.yml  automatické sestavení na GitHubu (Linux + Windows)
@@ -64,9 +75,11 @@ legacy/                      starší verze 1.x (nadstavba nad abraunegg/onedriv
 Z hotových balíčků ve složce `dist/`:
 
 ```bash
-sudo dnf install ./dist/onedrive-klient-*.noarch.rpm        # Fedora
-sudo apt install ./dist/onedrive-klient_*_all.deb           # Kubuntu / KDE neon / Debian
-onedrive-klient
+sudo dnf install ./dist/onedrive-klient-*.noarch.rpm        # Fedora – OneDrive Klient
+sudo dnf install ./dist/pcloud-klient-*.noarch.rpm          # Fedora – pCloud Klient
+sudo apt install ./dist/onedrive-klient_*_all.deb           # Kubuntu / KDE neon / Debian – OneDrive Klient
+sudo apt install ./dist/pcloud-klient_*_all.deb             # Kubuntu / KDE neon / Debian – pCloud Klient
+onedrive-klient        # nebo pcloud-klient
 ```
 
 Bez instalace ze zdrojů (potřebuje `python3-pyqt6` a `python3-pyqt6-webengine`):
@@ -84,10 +97,10 @@ Skripty lze spouštět přes `bash` (nemusí mít nastavený příznak spustitel
 
 | Cíl | Příkaz | Potřebuje |
 |---|---|---|
-| DEB + RPM + SRPM pluginu + zdrojový balíček | `bash build-linux.sh` | `dpkg-deb`, `rpmbuild` |
-| jen DEB | `bash packaging/deb/build-deb.sh` | `dpkg-deb` |
-| jen RPM | `bash packaging/rpm/build-rpm.sh` | `rpmbuild` |
-| Arch / Manjaro | `bash packaging/arch/build-arch.sh` | `makepkg` |
+| DEB + RPM + SRPM pluginu obou aplikací + zdrojový balíček | `bash build-linux.sh` | `dpkg-deb`, `rpmbuild` |
+| jen DEB | `bash packaging/deb/build-deb.sh onedrive` (nebo `pcloud`) | `dpkg-deb` |
+| jen RPM | `bash packaging/rpm/build-rpm.sh onedrive` (nebo `pcloud`) | `rpmbuild` |
+| Arch / Manjaro | `bash packaging/arch/build-arch.sh onedrive` (nebo `pcloud`) | `makepkg` |
 | Windows | `build-windows.bat` | Python 3.10+, volitelně NSIS |
 
 ### Plugin pro Dolphin (volitelný)
@@ -97,9 +110,9 @@ u souborů. Nejjednodušší instalace: **Nastavení → Systém → Integrace s
 (přeloží se ze zdrojů přibalených v balíčku, vyžaduje heslo správce a `pkexec`). Ručně, protože je to binární knihovna:
 
 ```bash
-rpmbuild --rebuild dist/onedrive-klient-dolphin-*.src.rpm   # Fedora; hotové RPM pak v ~/rpmbuild/RPMS/
-bash packaging/deb/build-dolphin-deb.sh                     # Kubuntu / KDE neon
-bash packaging/arch/build-arch.sh --dolphin                 # Arch / Manjaro
+rpmbuild --rebuild dist/onedrive-klient-dolphin-*.src.rpm   # Fedora; hotové RPM pak v ~/rpmbuild/RPMS/ (pCloud: pcloud-klient-dolphin-*.src.rpm)
+bash packaging/deb/build-dolphin-deb.sh onedrive            # Kubuntu / KDE neon (nebo pcloud)
+bash packaging/arch/build-arch.sh onedrive --dolphin        # Arch / Manjaro (nebo pcloud)
 ```
 
 Na Fedoře před tím: `sudo dnf install cmake extra-cmake-modules gcc-c++ kf6-rpm-macros qt6-qtbase-devel kf6-kio-devel rpm-build`.
@@ -115,9 +128,9 @@ vyžadovat drobné opravy.
 Tři cesty:
 
 1. **Ze zdrojů:** nainstaluj Python 3.10+ a spusť `packaging\windows\run-from-source.bat`.
-2. **Vlastní .exe:** spusť `build-windows.bat` → `dist-win\onedrive-klient\onedrive-klient.exe`;
-   vznikne i přenosný zip `dist\onedrive-klient-<verze>-windows-portable.zip` a, pokud je nainstalovaný
-   [NSIS](https://nsis.sourceforge.io/Download), instalátor `dist\onedrive-klient-<verze>-setup.exe`
+2. **Vlastní .exe:** spusť `build-windows.bat` → `dist-win\onedrive-klient\onedrive-klient.exe` a `dist-win\pcloud-klient\pcloud-klient.exe`;
+   vzniknou i přenosné zipy `dist\<program>-<verze>-windows-portable.zip` a, pokud je nainstalovaný
+   [NSIS](https://nsis.sourceforge.io/Download), instalátory `dist\<program>-<verze>-setup.exe`
    (česky a anglicky, instalace bez práv správce, zástupci v nabídce Start, odinstalace).
 3. **Automaticky na GitHubu:** nahraj složku do repozitáře a spusť workflow `build`
    (nebo vytvoř tag `v3.0.0`); artefakty budou ke stažení.
@@ -128,8 +141,8 @@ Výchozí složka pro soubory na Windows je `%USERPROFILE%\OneDrive-Klient`, aby
 
 | | Linux | Windows |
 |---|---|---|
-| nastavení, tokeny, databáze, historie, logy | `~/.config/onedrive-native/` | `%APPDATA%\onedrive-native\` |
-| log | `onedrive-klient.log` (rotace 3 × 1 MB) | stejně |
+| nastavení, tokeny, databáze, historie, logy | `~/.config/onedrive-native/` (OneDrive), `~/.config/pcloud-klient/` (pCloud) | `%APPDATA%\onedrive-native\`, `%APPDATA%\pcloud-klient\` |
+| log | `onedrive-klient.log` / `pcloud-klient.log` (rotace 3 × 1 MB) | stejně |
 | koš pro smazané soubory | koš desktopu (`gio trash`) | Koš (`send2trash`) |
 
 Přihlašovací tokeny jsou v souboru `tokens.json` (na Linuxu s právy 600), ne v klíčence.

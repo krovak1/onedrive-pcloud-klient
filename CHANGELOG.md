@@ -1,5 +1,16 @@
 # Změny
 
+## 4.0.0 (2026-11-28)
+
+- **Dvě samostatné aplikace:** OneDrive Klient a pCloud Klient. Společný kód, ale každá má vlastní program
+  (`onedrive-klient`, `pcloud-klient`), ikonu (modrá / oranžová), nastavení, historii, logy, balíčky (DEB, RPM, Arch,
+  Windows instalátor) a **vlastní plugin pro Dolphin** (`onedriveoverlay`, `pcloudoverlay` + samostatné menu sdílení).
+  Lze nainstalovat jednu nebo obě, běží nezávisle.
+- pCloud Klient při prvním spuštění převezme přihlášení a stav z verze 3.4 (druhý účet OneDrive Klienta); původní soubory zůstanou.
+- Odstraněna správa více účtů uvnitř jedné aplikace (Nastavení → Služby a účty, přepínač `--account`).
+- Sestavení balíčků je řízené profily (`packaging/brands/*.env`); `build-linux.sh` a `build-windows.bat` sestaví obě aplikace.
+- Zdrojový kód: nový `odbrand.py` (profil), `odapp.py` (společný program), spouštěče `onedrive-native.py` a `pcloud-klient.py`.
+
 ## 3.4.6 (2026-11-28)
 
 - **pCloud je oranžový:** okno, tlačítka, grafy i ikona v liště mají u účtu pCloud oranžovou barvu (OneDrive zůstává modrý),

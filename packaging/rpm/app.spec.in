@@ -1,0 +1,40 @@
+Name:           @CMD@
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        @SUMMARY@
+License:        MIT
+URL:            https://github.com/krovak1/onedrive-klient
+BuildArch:      noarch
+Source0:        @CMD@-@VERSION@.tar.gz
+Requires:       python3-pyqt6-webengine
+Recommends:     wl-clipboard
+Recommends:     xdg-utils
+Recommends:     libnotify
+Recommends:     glib2
+Suggests:       @CMD@-dolphin
+
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+
+%description
+@DESC@
+
+%prep
+%setup -q
+
+%build
+
+%install
+cp -a usr %{buildroot}/usr
+
+%files
+/usr/bin/@CMD@
+/usr/share/@CMD@
+/usr/share/applications/@CMD@.desktop
+/usr/share/icons/hicolor/scalable/apps/@CMD@.svg
+/usr/share/icons/hicolor/512x512/apps/@CMD@.png
+/usr/share/kio/servicemenus/@CMD@.desktop
+
+%changelog
+* Sat Nov 28 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
+- Samostatná aplikace @APPNAME@ (dříve společný program pro OneDrive i pCloud)

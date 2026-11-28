@@ -1,27 +1,40 @@
-﻿; NSIS instalátor pro OneDrive Klient (Windows).
-; Sestavení:  makensis /DVERSION=3.2.0 /DROOT="C:\cesta\k\projektu" packaging\windows\installer.nsi
-; Vstup:      dist-win\onedrive-klient\   (výstup PyInstalleru)
-; Výstup:     dist\onedrive-klient-<verze>-setup.exe
+﻿; NSIS instalátor pro OneDrive Klient / pCloud Klient (Windows).
+; Sestavení:  makensis /DBRAND=onedrive|pcloud /DVERSION=4.0.0 /DROOT="C:\cesta\k\projektu" packaging\windows\installer.nsi
+; Vstup:      dist-win\<cmd>\   (výstup PyInstalleru)
+; Výstup:     dist\<cmd>-<verze>-setup.exe
 Unicode true
 
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
-!define APPNAME "OneDrive Klient"
-!define EXE "onedrive-klient.exe"
-!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\OneDriveKlient"
+!ifndef BRAND
+  !define BRAND "onedrive"
+!endif
+!if "${BRAND}" == "pcloud"
+  !define APPNAME "pCloud Klient"
+  !define PROG "pcloud-klient"
+  !define KEYNAME "PCloudKlient"
+  !define CONFDIR "pcloud-klient"
+!else
+  !define APPNAME "OneDrive Klient"
+  !define PROG "onedrive-klient"
+  !define KEYNAME "OneDriveKlient"
+  !define CONFDIR "onedrive-native"
+!endif
+!define EXE "${PROG}.exe"
+!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${KEYNAME}"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 ; kořen projektu: build-windows.bat ho předá jako /DROOT="%CD%" (absolutní cesta); jinak se odvodí od skriptu
 !ifndef ROOT
   !define ROOT "${__FILEDIR__}/../.."
 !endif
-!define SRCDIR "${ROOT}/dist-win/onedrive-klient"
-!define ICON "${ROOT}/assets/onedrive-klient.ico"
+!define SRCDIR "${ROOT}/dist-win/${PROG}"
+!define ICON "${ROOT}/assets/${PROG}.ico"
 !define LICENSEFILE "${ROOT}/LICENSE"
 
 Name "${APPNAME}"
-OutFile "${ROOT}/dist/onedrive-klient-${VERSION}-setup.exe"
-InstallDir "$LOCALAPPDATA\Programs\OneDrive Klient"
+OutFile "${ROOT}/dist/${PROG}-${VERSION}-setup.exe"
+InstallDir "$LOCALAPPDATA\Programs\${APPNAME}"
 InstallDirRegKey HKCU "${UNINSTKEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -52,12 +65,12 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 !insertmacro MUI_LANGUAGE "Czech"
 !insertmacro MUI_LANGUAGE "English"
 
-LangString SEC_MAIN ${LANG_CZECH} "OneDrive Klient (povinné)"
-LangString SEC_MAIN ${LANG_ENGLISH} "OneDrive Klient (required)"
+LangString SEC_MAIN ${LANG_CZECH} "${APPNAME} (povinné)"
+LangString SEC_MAIN ${LANG_ENGLISH} "${APPNAME} (required)"
 LangString SEC_DESKTOP ${LANG_CZECH} "Zástupce na ploše"
 LangString SEC_DESKTOP ${LANG_ENGLISH} "Desktop shortcut"
-LangString UNINST_DATA ${LANG_CZECH} "Smazat také nastavení, přihlášení a historii (%APPDATA%\onedrive-native)?"
-LangString UNINST_DATA ${LANG_ENGLISH} "Also delete settings, sign-in and history (%APPDATA%\onedrive-native)?"
+LangString UNINST_DATA ${LANG_CZECH} "Smazat také nastavení, přihlášení a historii (%APPDATA%\${CONFDIR})?"
+LangString UNINST_DATA ${LANG_ENGLISH} "Also delete settings, sign-in and history (%APPDATA%\${CONFDIR})?"
 LangString UNINST_LINK ${LANG_CZECH} "Odinstalovat"
 LangString UNINST_LINK ${LANG_ENGLISH} "Uninstall"
 
@@ -73,13 +86,13 @@ Section "$(SEC_MAIN)" SecMain
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
-  CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\onedrive-klient.ico"
+  CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${PROG}.ico"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\$(UNINST_LINK).lnk" "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "Marek Chromý"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\onedrive-klient.ico"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\${PROG}.ico"
   WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
@@ -91,19 +104,19 @@ Section "$(SEC_MAIN)" SecMain
 SectionEnd
 
 Section /o "$(SEC_DESKTOP)" SecDesktop
-  CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\onedrive-klient.ico"
+  CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${PROG}.ico"
 SectionEnd
 
 Section "Uninstall"
   nsExec::Exec 'taskkill /F /IM ${EXE}'
   Sleep 600
-  DeleteRegValue HKCU "${RUNKEY}" "OneDriveKlient"
+  DeleteRegValue HKCU "${RUNKEY}" "${KEYNAME}"
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
   RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTKEY}"
   IfSilent done
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(UNINST_DATA)" IDNO done
-  RMDir /r "$APPDATA\onedrive-native"
+  RMDir /r "$APPDATA\${CONFDIR}"
 done:
 SectionEnd

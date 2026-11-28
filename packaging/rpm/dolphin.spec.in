@@ -1,7 +1,7 @@
-Name:           onedrive-klient-dolphin
+Name:           @CMD@-dolphin
 Version:        @VERSION@
 Release:        1%{?dist}
-Summary:        Overlay ikony stavu OneDrive v Dolphinu
+Summary:        @DOLPHIN_SUMMARY@
 License:        MIT
 URL:            https://github.com/krovak1/onedrive-klient
 Source0:        %{name}-%{version}.tar.gz
@@ -12,11 +12,11 @@ BuildRequires:  extra-cmake-modules
 BuildRequires:  kf6-rpm-macros
 BuildRequires:  qt6-qtbase-devel
 BuildRequires:  kf6-kio-devel
-Requires:       onedrive-klient
+Requires:       @CMD@
 Requires:       dolphin
 
 %description
-Plugin KOverlayIconPlugin zobrazující stav synchronizace OneDrive
+Plugin KOverlayIconPlugin zobrazující stav synchronizace (@SERVICE@)
 (synchronizováno / probíhá / chyba) přímo v ikonách souborů v Dolphinu.
 
 %prep
@@ -30,8 +30,8 @@ Plugin KOverlayIconPlugin zobrazující stav synchronizace OneDrive
 %cmake_install
 
 %files
-%{_qt6_plugindir}/kf6/overlayicon/onedriveoverlay.so
+%{_qt6_plugindir}/kf6/overlayicon/@PLUGIN@.so
 
 %changelog
-* Sat Nov 07 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
-- Plugin pro Dolphin
+* Sat Nov 28 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
+- Plugin pro Dolphin (@SERVICE@)

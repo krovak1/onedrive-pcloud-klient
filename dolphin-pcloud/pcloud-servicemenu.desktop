@@ -3,21 +3,21 @@ Type=Service
 MimeType=all/all;
 Actions=share;weblink;openweb;
 X-KDE-Priority=TopLevel
-X-KDE-Submenu=OneDrive
+X-KDE-Submenu=pCloud
 X-KDE-RequiredNumberOfUrls=1
 Icon=folder-cloud
 
 [Desktop Action share]
 Name=Zkopírovat sdílený odkaz
 Icon=edit-link
-Exec=/usr/bin/onedrive-klient --share %f
+Exec=/usr/bin/pcloud-klient --share %f
 
 [Desktop Action weblink]
-Name=Otevřít na OneDrive webu
+Name=Otevřít na pCloud webu
 Icon=internet-web-browser
-Exec=/usr/bin/onedrive-klient --link %f
+Exec=/usr/bin/pcloud-klient --link %f
 
 [Desktop Action openweb]
-Name=Otevřít OneDrive Klient
+Name=Otevřít pCloud Klient
 Icon=folder-cloud
-Exec=/usr/bin/onedrive-klient
+Exec=/usr/bin/pcloud-klient

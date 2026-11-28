@@ -27,22 +27,18 @@ except ImportError:
     HAVE_WEB = False
 
 import odwidgets as W
-from odcore import PROVIDER_NAMES, SCHEMA, build_merged, diff_segments, read_text
+from odbrand import BRAND  # noqa: E402
+from odcore import SCHEMA, build_merged, diff_segments, read_text
 from odwidgets import (BarChart, C, Card, Donut, Dot, IconLabel, RoundIcon, StatusRing, Toggle, hline, icon,
                        kind_style, label)
 
-APP = "OneDrive Klient"
-PNAME = "OneDrive"                      # název služby aktivního účtu (OneDrive | pCloud)
+APP = BRAND["app"]                      # OneDrive Klient | pCloud Klient
+PNAME = BRAND["service"]                # OneDrive | pCloud
 
 
 def _p(text):
     return text.replace("OneDrive", PNAME)
-
-
-def set_provider(name):
-    global PNAME
-    PNAME = name
-VERSION = "3.4.6"
+VERSION = "4.0.0"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -1478,7 +1474,7 @@ def plugin_install_command():
     script = here / "install-dolphin-plugin.sh"
     src = here / "dolphin"
     if not (src / "CMakeLists.txt").exists():
-        src = here.parent / "dolphin"                    # spuštění ze zdrojového stromu
+        src = here.parent / BRAND["dolphin_src"]         # spuštění ze zdrojového stromu
     if not script.exists() or not (src / "CMakeLists.txt").exists():
         return None, "Zdrojové soubory pluginu nebyly nalezeny."
     if shutil.which("pkexec"):
@@ -1732,14 +1728,6 @@ class SettingsPage(Page):
         section("Účet", [row])
         ctl.account_changed.connect(lambda n: self.acct_lb.setText(n or acct_default))
 
-        # další účty (každý běží jako samostatná instance aplikace)
-        self.acc_box = QVBoxLayout()
-        self.acc_box.setSpacing(0)
-        acc_w = QWidget()
-        acc_w.setLayout(self.acc_box)
-        section("Služby a účty", [acc_w])
-        self.fill_accounts()
-
         # synchronizace
         self.dir_lb = ElideLabel(str(cfg.root), "muted", Qt.TextElideMode.ElideMiddle)
         self.dir_lb.setMinimumWidth(240)
@@ -1830,7 +1818,7 @@ class SettingsPage(Page):
         section("Pokročilé", [
             setting_row("Vlastní Client ID", "Jen pokud máš vlastní registraci aplikace v Microsoft Entra.", self.cid),
             setting_row("Složka s nastavením a logy", str(cfg.dir), cfgb),
-            setting_row(f"{APP} {VERSION}", "Samostatný klient OneDrive pro Linux – vlastní OAuth2 a synchronizace.", label(""))])
+            setting_row(f"{APP} {VERSION}", f"Samostatný klient {PNAME} pro Linux a Windows.", label(""))])
         lay.addStretch(1)
 
     def set(self, key, value, wake=False):
@@ -1841,48 +1829,6 @@ class SettingsPage(Page):
             self.ctl.realtime_changed.emit()
         if wake:
             self.ctl.worker.wake()
-
-    def fill_accounts(self):
-        while self.acc_box.count():
-            it = self.acc_box.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
-        have = set()
-        for a in self.ctl.accounts():
-            have.add(a["provider"])
-            r = QWidget()
-            rl = QHBoxLayout(r)
-            rl.setContentsMargins(0, 8, 0, 8)
-            rl.addWidget(RoundIcon("cloud", "accent" if a["id"] == self.ctl.account_id else "muted", 36))
-            bx = QVBoxLayout()
-            bx.setSpacing(1)
-            bx.addWidget(label(PROVIDER_NAMES.get(a["provider"], a["provider"]), "h2"))
-            bx.addWidget(label("Tento účet je právě otevřený" if a["id"] == self.ctl.account_id
-                               else "Běží jako samostatná instance", "small"))
-            rl.addLayout(bx, 1)
-            if a["id"] != self.ctl.account_id:
-                ob = QPushButton("Otevřít")
-                ob.clicked.connect(lambda _c, aid=a["id"]: self.ctl.open_account(aid))
-                rl.addWidget(ob)
-                if a["id"] != "onedrive":
-                    rb = QPushButton("Odebrat")
-                    rb.setObjectName("danger")
-                    rb.clicked.connect(lambda _c, aid=a["id"]: self.remove_account(aid))
-                    rl.addWidget(rb)
-            self.acc_box.addWidget(r)
-            self.acc_box.addWidget(hline())
-        if "pcloud" not in have:
-            add = QPushButton("Přidat pCloud")
-            add.setObjectName("primary")
-            add.clicked.connect(lambda: (self.ctl.add_account("pcloud"), self.fill_accounts()))
-            self.acc_box.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
-            self.acc_box.addSpacing(6)
-
-    def remove_account(self, aid):
-        if QMessageBox.question(self, APP, "Odebrat účet ze seznamu? Soubory v počítači zůstanou.") \
-                == QMessageBox.StandardButton.Yes:
-            self.ctl.remove_account(aid)
-            self.fill_accounts()
 
     def change_dir(self):
         d = QFileDialog.getExistingDirectory(self, _p("Vyber složku pro OneDrive"), str(self.ctl.cfg.root))
@@ -1951,7 +1897,7 @@ class LoginPage(Page):
         ring.set_state("syncing")
         card.lay.addWidget(ring, 0, Qt.AlignmentFlag.AlignHCenter)
         self.pcloud = PNAME == "pCloud"
-        t = label("pCloud" if self.pcloud else "OneDrive Klient", "h1")
+        t = label(APP, "h1")
         t.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         card.lay.addWidget(t)
         d = label("Přihlas se e-mailem a heslem k pCloudu. Heslo se pošle jen serveru pCloudu, "
@@ -2094,7 +2040,7 @@ class Shell(QWidget):
         bx = QVBoxLayout()
         bx.setSpacing(0)
         bx.addWidget(label(PNAME, "h2"))
-        bx.addWidget(label("Klient pro Linux" if PNAME == "OneDrive" else "OneDrive Klient", "small"))
+        bx.addWidget(label("Klient pro Linux", "small"))
         brand.addLayout(bx, 1)
         sl.addLayout(brand)
         self.pages = QStackedWidget()

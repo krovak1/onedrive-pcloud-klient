@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=@APPNAME@
+GenericName=Synchronizace @SERVICE@
+Comment=@SUMMARY@ s ikonou v liště
+Exec=@CMD@
+Icon=@CMD@
+Categories=Network;FileTransfer;
+StartupNotify=false

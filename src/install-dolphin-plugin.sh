@@ -2,7 +2,7 @@
 # Přeloží a nainstaluje volitelný plugin pro Dolphin (overlay ikony). Spouští se jako root (z aplikace přes pkexec).
 # Použití: install-dolphin-plugin.sh [složka-se-zdrojáky-pluginu]
 set -euo pipefail
-SRC="${1:-/usr/share/onedrive-klient/dolphin}"
+SRC="${1:-$(cd "$(dirname "$0")" && pwd)/dolphin}"
 [ -f "$SRC/CMakeLists.txt" ] || { echo "Chyba: zdrojové soubory pluginu nenalezeny v $SRC"; exit 3; }
 
 echo "== Instalace pluginu pro Dolphin =="

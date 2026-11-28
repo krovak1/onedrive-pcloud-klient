@@ -306,23 +306,27 @@ def t_client_helpers_share_links_folders_and_quota():
 
 
 @test
-def t_account_registry():
-    root = TMP / "acc"
-    accs = odcore.load_accounts(root)
-    assert [a["id"] for a in accs] == ["onedrive"] and accs[0]["dir"] == str(root)
-    a = odcore.add_account("pcloud", root)
-    assert a["id"] == "pcloud" and (Path(a["dir"]) / "config.json").exists()
-    assert odcore.add_account("pcloud", root)["dir"] == a["dir"]            # opakované přidání nic nezmění
-    cfg = Config(a["dir"])
-    assert cfg["provider"] == "pcloud" and Path(cfg["sync_dir"]).name.startswith("pCloud")
-    cfg["sync_dir"] = str(TMP / "somepc")
-    (TMP / "somepc/x").mkdir(parents=True)
-    (TMP / "somepc/x/f.txt").write_text("1")
-    found = odcore.find_account_for_path(TMP / "somepc/x/f.txt", root)
-    assert found and found[0]["id"] == "pcloud" and found[2] == "x/f.txt", found
-    assert odcore.find_account_for_path("/tmp/jinde/nic.txt", root) is None
-    assert odcore.remove_account("onedrive", root) is False and odcore.remove_account("pcloud", root) is True
-    assert [a["id"] for a in odcore.load_accounts(root)] == ["onedrive"]
+def t_brand_profiles_and_legacy_migration():
+    import subprocess
+    home = TMP / "home"
+    env_ = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), PYTHONDONTWRITEBYTECODE="1")
+    code = ("import sys; sys.path.insert(0, %r); import odbrand; odbrand.use(%r); import odcore; "
+            "c = odcore.Config(); print(odcore.CONF_DIR.name, c['provider'], c['sync_dir'].split('/')[-1], odbrand.BRAND['plugin'])")
+    src = str(Path(__file__).resolve().parent.parent / "src")
+    for brand, want in (("onedrive", "onedrive-native onedrive OneDrive onedriveoverlay"),
+                        ("pcloud", "pcloud-klient pcloud pCloud pcloudoverlay")):
+        out = subprocess.run([sys.executable, "-I", "-c", code % (src, brand)], env=env_, capture_output=True, text=True)
+        assert out.stdout.strip() == want, (brand, out.stdout, out.stderr)
+    # pCloud z verze 3.4 (druhý účet OneDrive Klienta) se převezme do pCloud Klienta
+    legacy = home / ".config" / "onedrive-native" / "accounts" / "pcloud"
+    legacy.mkdir(parents=True)
+    (legacy / "config.json").write_text('{"provider": "pcloud", "sync_dir": "/tmp/x"}')
+    (legacy / "pcloud-token.json").write_text('{"auth": "t"}')
+    code2 = ("import sys; sys.path.insert(0, %r); import odbrand; odbrand.use('pcloud'); import odcore; "
+             "print(odcore.migrate_legacy(), (odcore.CONF_DIR / 'pcloud-token.json').exists(), odcore.migrate_legacy())")
+    out = subprocess.run([sys.executable, "-I", "-c", code2 % src], env=env_, capture_output=True, text=True)
+    assert out.stdout.strip() == "True True False", (out.stdout, out.stderr)
+    assert (legacy / "pcloud-token.json").exists()          # původní soubory zůstávají
 
 
 @test

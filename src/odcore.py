@@ -31,14 +31,18 @@ log = logging.getLogger("odnative")
 IS_WIN = sys.platform == "win32"
 
 
+from odbrand import BRAND  # noqa: E402
+
+
 def dolphin_plugin_installed():
     """Je nainstalovaný volitelný plugin pro Dolphin (overlay ikony)? Aplikace funguje i bez něj."""
     if IS_WIN:
         return False
     import glob
-    pats = ("/usr/lib*/qt6/plugins/kf6/overlayicon/onedriveoverlay.so",
-            "/usr/lib/*/qt6/plugins/kf6/overlayicon/onedriveoverlay.so",
-            "/usr/local/lib*/qt6/plugins/kf6/overlayicon/onedriveoverlay.so")
+    so = BRAND["plugin"] + ".so"
+    pats = (f"/usr/lib*/qt6/plugins/kf6/overlayicon/{so}",
+            f"/usr/lib/*/qt6/plugins/kf6/overlayicon/{so}",
+            f"/usr/local/lib*/qt6/plugins/kf6/overlayicon/{so}")
     return any(glob.glob(x) for x in pats)
 
 
@@ -48,7 +52,8 @@ def _conf_root():
     return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 
 
-CONF_DIR = _conf_root() / "onedrive-native"
+CONF_DIR = _conf_root() / BRAND["conf"]
+LEGACY_PCLOUD_DIR = _conf_root() / "onedrive-native" / "accounts" / "pcloud"       # pCloud z verze 3.4 (jeden program, více účtů)
 SCOPES = "Files.ReadWrite Files.ReadWrite.All Sites.ReadWrite.All offline_access"
 # Veřejné ID aplikace open-source klienta abraunegg/onedrive (registrované pro osobní i pracovní účty).
 # Díky němu není potřeba vlastní registrace; přesměrování je na "nativeclient" a zachytává ho vestavěné okno.
@@ -68,7 +73,7 @@ def setup_logging(conf_dir, level="INFO"):
     for h in list(log.handlers):
         if getattr(h, "_od_file", False):
             log.removeHandler(h)
-    fh = RotatingFileHandler(Path(conf_dir) / "onedrive-klient.log", maxBytes=1_000_000, backupCount=3,
+    fh = RotatingFileHandler(Path(conf_dir) / f"{BRAND['cmd']}.log", maxBytes=1_000_000, backupCount=3,
                              encoding="utf-8")
     fh._od_file = True
     fh.setLevel(getattr(logging, level.upper(), logging.INFO))
@@ -138,13 +143,13 @@ class RateLimiter:
 class Config:
     DEFAULTS = {
         "client_id": "", "tenant": "common",
-        "sync_dir": str(Path.home() / ("OneDrive-Klient" if IS_WIN else "OneDrive")),
+        "sync_dir": str(Path.home() / (BRAND["sync_dir_win"] if IS_WIN else BRAND["sync_dir"])),
         "exclude": [], "interval": 60,
         "authority": "", "graph": "https://graph.microsoft.com/v1.0",
         "allow_mass_delete": False,
         "theme": "dark", "notifications": True, "realtime": True, "log_level": "INFO",
         "max_parallel": 4, "limit_down": 0, "limit_up": 0,          # souběžné přenosy; omezení v kB/s (0 = bez omezení)
-        "provider": "onedrive",                                      # "onedrive" | "pcloud"
+        "provider": BRAND["provider"],                               # "onedrive" | "pcloud"
         "pcloud_hosts": [], "pcloud_scheme": "https",                # jen pro zkoušení; výchozí jsou servery pCloudu
     }
 
@@ -160,8 +165,6 @@ class Config:
             except (OSError, ValueError):
                 loaded = {}
         self.data.update(loaded)
-        if "sync_dir" not in loaded and self.data.get("provider") == "pcloud":
-            self.data["sync_dir"] = str(Path.home() / ("pCloud-Klient" if IS_WIN else "pCloud"))
 
     def __getitem__(self, k):
         return self.data[k]
@@ -187,62 +190,13 @@ class Config:
 PROVIDER_NAMES = {"onedrive": "OneDrive", "pcloud": "pCloud"}
 
 
-def load_accounts(conf_root=None):
-    """Seznam účtů [{id, provider, dir}]. Výchozí účet OneDrive žije přímo v kořenové složce (zpětná kompatibilita)."""
-    root = Path(conf_root or CONF_DIR)
-    try:
-        accounts = json.loads((root / "accounts.json").read_text())
-    except (OSError, ValueError):
-        accounts = []
-    if not any(a.get("id") == "onedrive" for a in accounts):
-        accounts.insert(0, {"id": "onedrive", "provider": "onedrive", "dir": str(root)})
-    return accounts
-
-
-def save_accounts(accounts, conf_root=None):
-    root = Path(conf_root or CONF_DIR)
-    root.mkdir(parents=True, exist_ok=True)
-    tmp = root / "accounts.json.tmp"
-    tmp.write_text(json.dumps(accounts, indent=1, ensure_ascii=False))
-    tmp.replace(root / "accounts.json")
-
-
-def add_account(provider, conf_root=None):
-    """Přidá účet (nejvýš jeden na poskytovatele); vrátí jeho záznam."""
-    root = Path(conf_root or CONF_DIR)
-    accounts = load_accounts(root)
-    for a in accounts:
-        if a["provider"] == provider:
-            return a
-    acc = {"id": provider, "provider": provider, "dir": str(root / "accounts" / provider)}
-    Path(acc["dir"]).mkdir(parents=True, exist_ok=True)
-    cfg_file = Path(acc["dir"]) / "config.json"
-    if not cfg_file.exists():
-        cfg_file.write_text(json.dumps({"provider": provider}))
-    accounts.append(acc)
-    save_accounts(accounts, root)
-    return acc
-
-
-def remove_account(acc_id, conf_root=None):
-    """Odebere účet ze seznamu (soubory v počítači i nastavení zůstanou). Výchozí účet OneDrive odebrat nejde."""
-    if acc_id == "onedrive":
+def migrate_legacy():
+    """pCloud Klient převezme přihlášení a stav z dřívější verze, kde pCloud běžel jako druhý účet OneDrive Klienta."""
+    if BRAND["id"] != "pcloud" or (CONF_DIR / "config.json").exists() or not LEGACY_PCLOUD_DIR.exists():
         return False
-    root = Path(conf_root or CONF_DIR)
-    save_accounts([a for a in load_accounts(root) if a["id"] != acc_id], root)
+    import shutil
+    shutil.copytree(LEGACY_PCLOUD_DIR, CONF_DIR, dirs_exist_ok=True)
     return True
-
-
-def find_account_for_path(path, conf_root=None):
-    """Najde účet, do jehož synchronizované složky soubor patří: (účet, konfigurace, relativní cesta) nebo None."""
-    for acc in load_accounts(conf_root):
-        cfg = Config(acc["dir"])
-        try:
-            rel = Path(path).resolve().relative_to(cfg.root.resolve())
-        except ValueError:
-            continue
-        return acc, cfg, rel.as_posix()
-    return None
 
 
 # ---------------------------------------------------------------- OAuth2
@@ -824,7 +778,7 @@ class Engine:
                  on_transfer=None, on_plan=None):
         self.cfg, self.auth = cfg, auth
         self.g = graph or make_backend(cfg, auth)
-        self.tag = "" if cfg["provider"] == "onedrive" else f"[{PROVIDER_NAMES.get(cfg['provider'], cfg['provider'])}] "
+        self.tag = ""
         self.log_cb = log or (lambda kind, msg: None)
         self.on_active = on_active or (lambda paths: None)
         self.on_event = on_event or (lambda kind, path, size, note: None)

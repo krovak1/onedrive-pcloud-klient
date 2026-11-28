@@ -1,20 +1,18 @@
 #!/usr/bin/env bash
-# Sestaví balíčky pro Arch / Manjaro (makepkg). Použití: build-arch.sh [--dolphin]
+# Sestaví balíčky pro Arch / Manjaro (makepkg). Použití: build-arch.sh onedrive|pcloud [--dolphin]
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-VER="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
+load_brand "${1:?použití: build-arch.sh onedrive|pcloud [--dolphin]}"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 mkdir -p "$ROOT/dist"
-if [ "${1:-}" = "--dolphin" ]; then
-  P="onedrive-klient-dolphin-$VER"; mkdir "$W/$P"
-  cp "$ROOT/dolphin/CMakeLists.txt" "$ROOT/dolphin/onedriveoverlay.cpp" "$ROOT/dolphin/onedriveoverlay.json" "$W/$P/"
+if [ "${2:-}" = "--dolphin" ]; then
+  P="$CMD-dolphin-$VER"; dolphin_sources "$W/$P"
   tar -C "$W" -czf "$W/$P.tar.gz" "$P"; rm -rf "$W/$P"
-  sed "s/@VERSION@/$VER/g" "$ROOT/packaging/arch/PKGBUILD-dolphin" > "$W/PKGBUILD"
+  render "$ROOT/packaging/arch/PKGBUILD-dolphin.in" "$W/PKGBUILD"
 else
-  cp "$ROOT"/src/*.py "$ROOT/src/install-dolphin-plugin.sh" "$ROOT"/packaging/linux/* "$ROOT/assets/onedrive-klient.svg" \
-     "$ROOT/assets/onedrive-klient.png" "$ROOT/dolphin/CMakeLists.txt" "$ROOT/dolphin/onedriveoverlay.cpp" \
-     "$ROOT/dolphin/onedriveoverlay.json" "$W/"
-  sed "s/@VERSION@/$VER/g" "$ROOT/packaging/arch/PKGBUILD" > "$W/PKGBUILD"
+  A="$CMD-$VER"; stage_app "$W/$A"
+  tar -C "$W" -czf "$W/$A.tar.gz" "$A"; rm -rf "$W/$A"
+  render "$ROOT/packaging/arch/PKGBUILD.in" "$W/PKGBUILD"
 fi
 ( cd "$W" && makepkg -f --nodeps --skipinteg )
 cp "$W"/*.pkg.tar.* "$ROOT/dist/"
