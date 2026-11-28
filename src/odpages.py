@@ -27,12 +27,22 @@ except ImportError:
     HAVE_WEB = False
 
 import odwidgets as W
-from odcore import SCHEMA, build_merged, diff_segments, read_text
+from odcore import PROVIDER_NAMES, SCHEMA, build_merged, diff_segments, read_text
 from odwidgets import (BarChart, C, Card, Donut, Dot, IconLabel, RoundIcon, StatusRing, Toggle, hline, icon,
                        kind_style, label)
 
 APP = "OneDrive Klient"
-VERSION = "3.3.0"
+PNAME = "OneDrive"                      # název služby aktivního účtu (OneDrive | pCloud)
+
+
+def _p(text):
+    return text.replace("OneDrive", PNAME)
+
+
+def set_provider(name):
+    global PNAME
+    PNAME = name
+VERSION = "3.4.0"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -349,7 +359,7 @@ def event_row(kind, path, size, note, ts):
     box.setSpacing(1)
     p = Path(path) if path else None
     title = p.name if p else (note or name)
-    folder = str(p.parent) if p and str(p.parent) != "." else "OneDrive"
+    folder = str(p.parent) if p and str(p.parent) != "." else _p("OneDrive")
     sub = f"{name} · {folder}" + (f" · {fmt_size(size)}" if size else "") + (f" · {note}" if note and p else "")
     box.addWidget(ElideLabel(title))
     box.addWidget(ElideLabel(sub, "small", Qt.TextElideMode.ElideRight))
@@ -600,7 +610,7 @@ class DashboardPage(Page):
         show_bar = False
         if st == "syncing":
             if total == 0:
-                sub = "Zjišťuji změny na OneDrive a v počítači…"
+                sub = _p("Zjišťuji změny na OneDrive a v počítači…")
             else:
                 sub = f"{pl['done']} z {total} souborů"
                 if ctl.meter.speed() > 0:
@@ -666,7 +676,7 @@ class TransferRow(QFrame):
         box.setSpacing(3)
         p = Path(self.path)
         box.addWidget(ElideLabel(p.name))
-        self.sub = ElideLabel(str(p.parent) if str(p.parent) != "." else "OneDrive", "small", Qt.TextElideMode.ElideMiddle)
+        self.sub = ElideLabel(str(p.parent) if str(p.parent) != "." else _p("OneDrive"), "small", Qt.TextElideMode.ElideMiddle)
         box.addWidget(self.sub)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
@@ -850,8 +860,8 @@ class ConflictsPage(Page):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(30, 26, 30, 20)
         lay.setSpacing(14)
-        lay.addLayout(page_header("Konflikty", "Soubor se změnil na OneDrive i v tomto počítači najednou. "
-                                                "Žádná verze se neztratila – vyber, kterou ponechat."))
+        lay.addLayout(page_header("Konflikty", _p("Soubor se změnil na OneDrive i v tomto počítači najednou. "
+                                                "Žádná verze se neztratila – vyber, kterou ponechat.")))
         self.empty = Card()
         er = QVBoxLayout()
         er.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -888,7 +898,7 @@ class ConflictsPage(Page):
         dc.lay.addWidget(self.path_lb)
         vr = QHBoxLayout()
         vr.setSpacing(12)
-        self.box_remote = VersionBox("Na OneDrive (serverová)", "accent")
+        self.box_remote = VersionBox(_p("Na OneDrive (serverová)"), "accent")
         self.box_local = VersionBox("V tomto počítači (vaše)", "ok")
         vr.addWidget(self.box_remote)
         vr.addWidget(self.box_local)
@@ -898,7 +908,7 @@ class ConflictsPage(Page):
         ar.setSpacing(8)
         self.b_local = QPushButton("Ponechat moji verzi")
         self.b_local.setObjectName("primary")
-        self.b_remote = QPushButton("Ponechat verzi z OneDrive")
+        self.b_remote = QPushButton(_p("Ponechat verzi z OneDrive"))
         self.b_both = QPushButton("Ponechat obě")
         for b in (self.b_local, self.b_remote, self.b_both):
             ar.addWidget(b)
@@ -941,7 +951,7 @@ class ConflictsPage(Page):
         row = 0
         for k, c in enumerate(self.items):
             p = Path(c["path"])
-            folder = str(p.parent) if str(p.parent) != "." else "OneDrive"
+            folder = str(p.parent) if str(p.parent) != "." else _p("OneDrive")
             it = QListWidgetItem(icon("warn", "warn", 20), f"{p.name}\n{folder} · {stamp(c['ts'])}")
             it.setSizeHint(QSize(0, 54))
             self.list.addItem(it)
@@ -977,8 +987,8 @@ class ConflictsPage(Page):
         c = self.cur
         if not c:
             return
-        texts = {"local": "Verze z OneDrive se nahradí tvou místní verzí (po synchronizaci). Pokračovat?",
-                 "remote": "Tvoje místní verze se přesune do koše a zůstane jen verze z OneDrive. Pokračovat?"}
+        texts = {"local": _p("Verze z OneDrive se nahradí tvou místní verzí (po synchronizaci). Pokračovat?"),
+                 "remote": _p("Tvoje místní verze se přesune do koše a zůstane jen verze z OneDrive. Pokračovat?")}
         if action in texts and QMessageBox.question(self, APP, texts[action]) != QMessageBox.StandardButton.Yes:
             return
         self.apply(c, action)
@@ -1038,12 +1048,12 @@ class CompareDialog(QDialog):
                     rch.add(len(right) - 1)
         n = sum(1 for sg in segs if sg[0] == "diff")
         lay.addWidget(label("Žádné rozdíly – soubory jsou shodné." if n == 0 else
-                            f"{n} {plural(n, 'rozdíl', 'rozdíly', 'rozdílů')}. Červeně: verze z OneDrive, zeleně: tvoje místní verze.",
+                            _p(f"{n} {plural(n, 'rozdíl', 'rozdíly', 'rozdílů')}. Červeně: verze z OneDrive, zeleně: tvoje místní verze."),
                             "muted"))
         row = QHBoxLayout()
         row.setSpacing(12)
         views = []
-        for title, lines, changed, color in (("Na OneDrive (serverová)", left, lch, C["err"]),
+        for title, lines, changed, color in ((_p("Na OneDrive (serverová)"), left, lch, C["err"]),
                                              ("V tomto počítači (vaše)", right, rch, C["ok"])):
             col = QVBoxLayout()
             col.addWidget(label(title, "h2"))
@@ -1104,7 +1114,7 @@ class MergeDialog(QDialog):
         lay.addWidget(label("U každého rozdílu vyber, co se má ve výsledném souboru objevit." if diffs else
                             "Žádné rozdíly – soubory jsou shodné.", "muted", True))
         quick = QHBoxLayout()
-        for text, val in (("Vše z OneDrive", 0), ("Vše moje", 1), ("Vše obě", 2)):
+        for text, val in ((_p("Vše z OneDrive"), 0), ("Vše moje", 1), ("Vše obě", 2)):
             qb = QPushButton(text)
             qb.setObjectName("chip")
             qb.clicked.connect(lambda _c, v=val: [g.button(v).setChecked(True) for g in self.groups])
@@ -1126,7 +1136,7 @@ class MergeDialog(QDialog):
             card.lay.addWidget(label(f"Rozdíl {n}", "h2"))
             cols = QHBoxLayout()
             cols.setSpacing(10)
-            for title, lines in (("Na OneDrive", sg[1]), ("Moje", sg[2])):
+            for title, lines in ((_p("Na OneDrive"), sg[1]), ("Moje", sg[2])):
                 col = QVBoxLayout()
                 col.addWidget(label(title, "small"))
                 ed = QPlainTextEdit()
@@ -1140,7 +1150,7 @@ class MergeDialog(QDialog):
             card.lay.addLayout(cols)
             rr = QHBoxLayout()
             grp = QButtonGroup(self)
-            for k, text in enumerate(("Použít verzi z OneDrive", "Použít moji verzi", "Použít obě")):
+            for k, text in enumerate((_p("Použít verzi z OneDrive"), "Použít moji verzi", "Použít obě")):
                 rb = QRadioButton(text)
                 grp.addButton(rb, k)
                 rr.addWidget(rb)
@@ -1514,7 +1524,7 @@ class FoldersDialog(QDialog):
         self.tree.itemExpanded.connect(self.on_expand)
         self.tree.itemChanged.connect(self.on_changed)
         lay.addWidget(self.tree, 1)
-        self.msg = label("Načítám složky z OneDrive…", "muted")
+        self.msg = label(_p("Načítám složky z OneDrive…"), "muted")
         lay.addWidget(self.msg)
         row = QHBoxLayout()
         row.addStretch(1)
@@ -1647,7 +1657,8 @@ class SettingsPage(Page):
             lay.addWidget(c)
 
         # účet
-        self.acct_lb = label(ctl.account or "Microsoft účet", "h2")
+        acct_default = "Účet pCloud" if PNAME == "pCloud" else "Microsoft účet"
+        self.acct_lb = label(ctl.account or acct_default, "h2")
         out = QPushButton("Odhlásit")
         out.setObjectName("danger")
         out.clicked.connect(self.logout)
@@ -1658,11 +1669,19 @@ class SettingsPage(Page):
         box = QVBoxLayout()
         box.setSpacing(1)
         box.addWidget(self.acct_lb)
-        box.addWidget(label("Microsoft OneDrive", "small"))
+        box.addWidget(label("pCloud" if PNAME == "pCloud" else "Microsoft OneDrive", "small"))
         rl.addLayout(box, 1)
         rl.addWidget(out)
         section("Účet", [row])
-        ctl.account_changed.connect(lambda n: self.acct_lb.setText(n or "Microsoft účet"))
+        ctl.account_changed.connect(lambda n: self.acct_lb.setText(n or acct_default))
+
+        # další účty (každý běží jako samostatná instance aplikace)
+        self.acc_box = QVBoxLayout()
+        self.acc_box.setSpacing(0)
+        acc_w = QWidget()
+        acc_w.setLayout(self.acc_box)
+        section("Služby a účty", [acc_w])
+        self.fill_accounts()
 
         # synchronizace
         self.dir_lb = ElideLabel(str(cfg.root), "muted", Qt.TextElideMode.ElideMiddle)
@@ -1699,14 +1718,14 @@ class SettingsPage(Page):
         rs = QPushButton("Spustit")
         rs.clicked.connect(self.rescan)
         section("Synchronizace", [
-            setting_row("Složka OneDrive", "Sem se soubory stahují a odtud se nahrávají.", dir_w),
-            setting_row("Vybrané složky", "Zvol, které složky z OneDrive chceš mít v počítači.", sel),
-            setting_row("Kontrola serveru", "Jak často se zjišťují změny na OneDrive.", self.interval),
+            setting_row(_p("Složka OneDrive"), "Sem se soubory stahují a odtud se nahrávají.", dir_w),
+            setting_row("Vybrané složky", _p("Zvol, které složky z OneDrive chceš mít v počítači."), sel),
+            setting_row("Kontrola serveru", _p("Jak často se zjišťují změny na OneDrive."), self.interval),
             setting_row("Okamžitá synchronizace", "Změny v počítači se odešlou do pár sekund.", self.t_real),
             setting_row("Souběžné přenosy", "Kolik souborů se přenáší najednou (1 = postupně).", self.par),
             setting_row("Omezení stahování", "Nejvyšší rychlost stahování pro všechny přenosy dohromady.", self.lim_d),
             setting_row("Omezení nahrávání", "Nejvyšší rychlost nahrávání pro všechny přenosy dohromady.", self.lim_u),
-            setting_row("Znovu zkontrolovat všechny soubory", "Projde se celý OneDrive i složka v počítači. Nic se nemaže.", rs)])
+            setting_row("Znovu zkontrolovat všechny soubory", _p("Projde se celý OneDrive i složka v počítači. Nic se nemaže."), rs)])
 
         # systém
         self.t_auto = Toggle(ctl.autostart_enabled())
@@ -1766,8 +1785,50 @@ class SettingsPage(Page):
         if wake:
             self.ctl.worker.wake()
 
+    def fill_accounts(self):
+        while self.acc_box.count():
+            it = self.acc_box.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        have = set()
+        for a in self.ctl.accounts():
+            have.add(a["provider"])
+            r = QWidget()
+            rl = QHBoxLayout(r)
+            rl.setContentsMargins(0, 8, 0, 8)
+            rl.addWidget(RoundIcon("cloud", "accent" if a["id"] == self.ctl.account_id else "muted", 36))
+            bx = QVBoxLayout()
+            bx.setSpacing(1)
+            bx.addWidget(label(PROVIDER_NAMES.get(a["provider"], a["provider"]), "h2"))
+            bx.addWidget(label("Tento účet je právě otevřený" if a["id"] == self.ctl.account_id
+                               else "Běží jako samostatná instance", "small"))
+            rl.addLayout(bx, 1)
+            if a["id"] != self.ctl.account_id:
+                ob = QPushButton("Otevřít")
+                ob.clicked.connect(lambda _c, aid=a["id"]: self.ctl.open_account(aid))
+                rl.addWidget(ob)
+                if a["id"] != "onedrive":
+                    rb = QPushButton("Odebrat")
+                    rb.setObjectName("danger")
+                    rb.clicked.connect(lambda _c, aid=a["id"]: self.remove_account(aid))
+                    rl.addWidget(rb)
+            self.acc_box.addWidget(r)
+            self.acc_box.addWidget(hline())
+        if "pcloud" not in have:
+            add = QPushButton("Přidat pCloud")
+            add.setObjectName("primary")
+            add.clicked.connect(lambda: (self.ctl.add_account("pcloud"), self.fill_accounts()))
+            self.acc_box.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
+            self.acc_box.addSpacing(6)
+
+    def remove_account(self, aid):
+        if QMessageBox.question(self, APP, "Odebrat účet ze seznamu? Soubory v počítači zůstanou.") \
+                == QMessageBox.StandardButton.Yes:
+            self.ctl.remove_account(aid)
+            self.fill_accounts()
+
     def change_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "Vyber složku pro OneDrive", str(self.ctl.cfg.root))
+        d = QFileDialog.getExistingDirectory(self, _p("Vyber složku pro OneDrive"), str(self.ctl.cfg.root))
         if not d or Path(d) == self.ctl.cfg.root:
             return
         if QMessageBox.question(self, APP, f"Soubory se budou synchronizovat do:\n{d}\n\nSpustí se nová kontrola. Pokračovat?") \
@@ -1832,14 +1893,27 @@ class LoginPage(Page):
         ring = StatusRing(96)
         ring.set_state("syncing")
         card.lay.addWidget(ring, 0, Qt.AlignmentFlag.AlignHCenter)
-        t = label("OneDrive Klient", "h1")
+        self.pcloud = PNAME == "pCloud"
+        t = label("pCloud" if self.pcloud else "OneDrive Klient", "h1")
         t.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         card.lay.addWidget(t)
-        d = label("Přihlas se svým Microsoft účtem. Jméno a heslo napíšeš přímo na přihlašovací stránku Microsoftu "
+        d = label("Přihlas se e-mailem a heslem k pCloudu. Heslo se pošle jen serveru pCloudu, "
+                  "aplikace si uloží pouze přístupový token." if self.pcloud else
+                  "Přihlas se svým Microsoft účtem. Jméno a heslo napíšeš přímo na přihlašovací stránku Microsoftu "
                   "v okně aplikace – heslo aplikace nikdy nevidí.", "muted", True)
         d.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         card.lay.addWidget(d)
-        self.btn = QPushButton("Přihlásit se k Microsoft účtu")
+        self.email = QLineEdit()
+        self.email.setPlaceholderText("E-mail")
+        self.passw = QLineEdit()
+        self.passw.setPlaceholderText("Heslo")
+        self.passw.setEchoMode(QLineEdit.EchoMode.Password)
+        for w in (self.email, self.passw):
+            w.setMinimumHeight(38)
+            w.setVisible(self.pcloud)
+            w.returnPressed.connect(self.login)
+            card.lay.addWidget(w)
+        self.btn = QPushButton("Přihlásit se" if self.pcloud else "Přihlásit se k Microsoft účtu")
         self.btn.setObjectName("primary")
         self.btn.setMinimumHeight(42)
         self.btn.clicked.connect(self.login)
@@ -1859,6 +1933,7 @@ class LoginPage(Page):
         self.adv_btn = QPushButton("Pokročilé: vlastní registrace aplikace")
         self.adv_btn.setObjectName("ghost")
         self.adv_btn.clicked.connect(lambda: self.cid.setVisible(not self.cid.isVisible()))
+        self.adv_btn.setVisible(not self.pcloud)
         card.lay.addWidget(self.adv_btn)
         self.cid = QLineEdit(ctl.cfg["client_id"])
         self.cid.setPlaceholderText("ID aplikace (GUID) – přihlášení proběhne v prohlížeči")
@@ -1870,12 +1945,21 @@ class LoginPage(Page):
         outer.addStretch(2)
 
     def change_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "Vyber složku pro OneDrive", str(self.ctl.cfg.root))
+        d = QFileDialog.getExistingDirectory(self, _p("Vyber složku pro OneDrive"), str(self.ctl.cfg.root))
         if d:
             self.ctl.cfg["sync_dir"] = d
             self.folder.setText(f"Složka: {d}")
 
     def login(self):
+        if self.pcloud:
+            if not self.email.text().strip() or not self.passw.text():
+                self.msg.setText("Zadej e-mail i heslo.")
+                return
+            self.msg.setText("")
+            self.btn.setEnabled(False)
+            self.ctl.login_pcloud(self.email.text().strip(), self.passw.text(), self.done)
+            self.passw.clear()
+            return
         cid = self.cid.text().strip() if self.cid.isVisible() else ""
         if cid and not re.fullmatch(r"[0-9a-fA-F-]{36}", cid):
             self.msg.setText("ID aplikace má tvar GUID (36 znaků).")
@@ -1929,8 +2013,8 @@ class Shell(QWidget):
         brand.addWidget(RoundIcon("cloud", "accent", 38))
         bx = QVBoxLayout()
         bx.setSpacing(0)
-        bx.addWidget(label("OneDrive", "h2"))
-        bx.addWidget(label("Klient pro Linux", "small"))
+        bx.addWidget(label(PNAME, "h2"))
+        bx.addWidget(label("Klient pro Linux" if PNAME == "OneDrive" else "OneDrive Klient", "small"))
         brand.addLayout(bx, 1)
         sl.addLayout(brand)
         self.pages = QStackedWidget()

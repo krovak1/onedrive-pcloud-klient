@@ -19,8 +19,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import odpages as P  # noqa: E402  (musí se importovat dřív než QApplication – kvůli WebEngine)
 import odwidgets as W  # noqa: E402
-from odcore import (IS_WIN, AuthError, Auth, Config, ConflictStore, Engine, GraphError, NetError,  # noqa: E402
-                    dolphin_plugin_installed, log as core_log, setup_logging)
+from odcore import (IS_WIN, AuthError, Config, ConflictStore, Engine, GraphError, NetError,  # noqa: E402
+                    PROVIDER_NAMES, add_account, dolphin_plugin_installed, find_account_for_path, load_accounts,
+                    log as core_log, make_auth, remove_account, setup_logging)
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QRectF, Qt, QThread, QTimer, QUrl, pyqtSignal  # noqa: E402
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen, QPixmap  # noqa: E402
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
@@ -216,9 +217,12 @@ class Ctl(QObject):
     realtime_changed = pyqtSignal()
     conflicts_changed = pyqtSignal(int)
 
-    def __init__(self, cfg, auth, worker):
+    def __init__(self, cfg, auth, worker, account_id="onedrive"):
         super().__init__()
         self.cfg, self.auth, self.worker = cfg, auth, worker
+        self.account_id = account_id
+        self.provider = cfg["provider"]
+        self.pname = PROVIDER_NAMES.get(self.provider, "OneDrive")
         self.hist = P.HistoryDB(cfg.dir / "state.db")
         self.conflicts = ConflictStore(cfg)
         self.conflicts_count = 0
@@ -368,36 +372,54 @@ class Ctl(QObject):
             return f'"{sys.executable}" "{Path(__file__).resolve()}"'
         return shutil.which("onedrive-klient") or f"python3 {Path(__file__).resolve()}"
 
+    def _command_list(self):
+        if getattr(sys, "frozen", False):
+            return [sys.executable]
+        if IS_WIN:
+            return [sys.executable, str(Path(__file__).resolve())]
+        exe = shutil.which("onedrive-klient")
+        return [exe] if exe else ["python3", str(Path(__file__).resolve())]
+
+    def _autostart_file(self):
+        return AUTOSTART if self.account_id == "onedrive" else AUTOSTART.with_name(f"onedrive-klient-{self.account_id}.desktop")
+
+    def _run_key(self):
+        return "OneDriveKlient" if self.account_id == "onedrive" else f"OneDriveKlient-{self.account_id}"
+
+    def _account_arg(self):
+        return "" if self.account_id == "onedrive" else f" --account {self.account_id}"
+
     def autostart_enabled(self):
         if IS_WIN:
             import winreg
             try:
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-                    winreg.QueryValueEx(k, "OneDriveKlient")
+                    winreg.QueryValueEx(k, self._run_key())
                 return True
             except OSError:
                 return False
-        return AUTOSTART.exists()
+        return self._autostart_file().exists()
 
     def set_autostart(self, on):
         if IS_WIN:
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
                 if on:
-                    winreg.SetValueEx(k, "OneDriveKlient", 0, winreg.REG_SZ, self._command() + " --background")
+                    winreg.SetValueEx(k, self._run_key(), 0, winreg.REG_SZ, self._command() + self._account_arg() + " --background")
                 else:
                     try:
-                        winreg.DeleteValue(k, "OneDriveKlient")
+                        winreg.DeleteValue(k, self._run_key())
                     except OSError:
                         pass
             return
         if on:
-            AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
+            f = self._autostart_file()
+            f.parent.mkdir(parents=True, exist_ok=True)
             exe = self._command()
-            AUTOSTART.write_text("[Desktop Entry]\nType=Application\nName=OneDrive Klient\n"
-                                 f"Exec={exe} --background\nIcon=onedrive-klient\n")
+            f.write_text(f"[Desktop Entry]\nType=Application\nName=OneDrive Klient ({self.pname})\n"
+                         f"Exec={exe}{self._account_arg()} --background\nIcon=onedrive-klient\n")
         else:
-            AUTOSTART.unlink(missing_ok=True)
+            self._autostart_file().unlink(missing_ok=True)
 
     def set_theme(self, name):
         self.cfg["theme"] = name
@@ -407,6 +429,36 @@ class Ctl(QObject):
     def set_log_level(self, level):
         self.cfg["log_level"] = level
         setup_logging(self.cfg.dir, level)
+
+    # --- účty (každý běží jako samostatná instance aplikace)
+    @staticmethod
+    def accounts():
+        return load_accounts()
+
+    def add_account(self, provider):
+        acc = add_account(provider)
+        return acc
+
+    def remove_account(self, aid):
+        return remove_account(aid)
+
+    def open_account(self, aid):
+        """Zobrazí okno jiného účtu; pokud neběží, spustí ho."""
+        if show_instance(aid):
+            return
+        args = self._command_list() + ["--account", aid]
+        subprocess.Popen(args, start_new_session=True)
+
+    def login_pcloud(self, email, password, cb):
+        def finished(res, err):
+            ok = not err
+            if ok:
+                self.auth_changed.emit()
+                self.worker.wake()
+            cb(ok, err)
+        self.login_thread = P.Task(lambda: self.auth.login(email, password))
+        self.login_thread.result.connect(finished)
+        self.login_thread.start()
 
     def login(self, cid, parent, cb):
         def finished(ok, msg):
@@ -430,6 +482,29 @@ class Ctl(QObject):
         finished(bool(ok), "" if ok else "Přihlášení bylo zrušeno.")
 
 
+def sock_for(aid):
+    base = f"onedrive-klient-{getpass.getuser()}"
+    return base if aid == "onedrive" else f"{base}-{aid}"
+
+
+def show_instance(aid):
+    probe = QLocalSocket()
+    probe.connectToServer(sock_for(aid))
+    if probe.waitForConnected(300):
+        probe.write(b"show")
+        probe.waitForBytesWritten(300)
+        return True
+    return False
+
+
+def arg_account():
+    if "--account" in sys.argv:
+        k = sys.argv.index("--account")
+        if k + 1 < len(sys.argv):
+            return sys.argv[k + 1]
+    return "onedrive"
+
+
 # ---------------------------------------------------------------- CLI pro Dolphin
 def notify_cli(msg):
     if shutil.which("notify-send"):
@@ -448,20 +523,20 @@ def copy_text(text):
 
 
 def file_action(mode, path):
-    cfg = Config()
-    auth = Auth(cfg)
-    if not auth.logged_in():
-        notify_cli("Nejsi přihlášen k OneDrive")
+    found = find_account_for_path(path)
+    if not found:
+        notify_cli("Soubor není v žádné synchronizované složce")
         return 1
-    try:
-        rel = Path(path).resolve().relative_to(cfg.root.resolve())
-    except ValueError:
-        notify_cli("Soubor není ve složce OneDrive")
+    acc, cfg, rel = found
+    name = PROVIDER_NAMES.get(acc["provider"], "OneDrive")
+    auth = make_auth(cfg)
+    if not auth.logged_in():
+        notify_cli(f"Nejsi přihlášen k službě {name}")
         return 1
     eng = Engine(cfg, auth)
-    i = eng.id_for_path(rel.as_posix())
+    i = eng.id_for_path(rel)
     if not i:
-        notify_cli("Soubor ještě není nahraný na OneDrive")
+        notify_cli(f"Soubor ještě není nahraný ({name})")
         return 1
     try:
         url = eng.g.share_link(i) if mode == "--share" else eng.g.web_url(i)
@@ -487,24 +562,27 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(APP)
 
-    sock_name = f"onedrive-klient-{getpass.getuser()}"
-    probe = QLocalSocket()
-    probe.connectToServer(sock_name)
-    if probe.waitForConnected(300):
-        probe.write(b"show")
-        probe.waitForBytesWritten(300)
+    acc_id = arg_account()
+    acc = next((a for a in load_accounts() if a["id"] == acc_id), None)
+    if acc is None:
+        acc_id, acc = "onedrive", load_accounts()[0]
+    sock_name = sock_for(acc_id)
+    if show_instance(acc_id):
         sys.exit(0)
     QLocalServer.removeServer(sock_name)
     server = QLocalServer()
     server.listen(sock_name)
 
-    cfg = Config()
+    cfg = Config(acc["dir"])
+    pname = PROVIDER_NAMES.get(cfg["provider"], "OneDrive")
+    P.set_provider(pname)
+    app.setApplicationDisplayName(APP if pname == "OneDrive" else f"{APP} – {pname}")
     setup_logging(cfg.dir, cfg["log_level"])
     W.set_theme(cfg["theme"])
     app.setStyleSheet(W.stylesheet())
-    auth = Auth(cfg)
+    auth = make_auth(cfg)
     worker = Worker(cfg, auth)
-    ctl = Ctl(cfg, auth, worker)
+    ctl = Ctl(cfg, auth, worker, acc_id)
     bridge = QtLogBridge()
     core_log.addHandler(QtLogHandler(bridge))
     bridge.record.connect(ctl._log)
@@ -532,7 +610,7 @@ def main():
         win.activateWindow()
 
     act("Otevřít okno", show_win)
-    act("Otevřít složku OneDrive", ctl.open_folder)
+    act(f"Otevřít složku {pname}", ctl.open_folder)
     menu.addSeparator()
     act("Synchronizovat teď", ctl.sync_now)
     pause_act = act("Pozastavit synchronizaci", ctl.toggle_pause)
@@ -552,7 +630,7 @@ def main():
     cur = {"state": "noauth", "active": set()}
 
     def write_state(state, active):
-        if IS_WIN or not ctl.dolphin_active():      # stav se zapisuje jen pro nainstalovaný plugin pro Dolphin
+        if IS_WIN or acc_id != "onedrive" or not ctl.dolphin_active():      # stav se zapisuje jen pro nainstalovaný plugin pro Dolphin
             return
         try:
             STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -597,7 +675,7 @@ def main():
     def on_state(s):
         cur["state"] = s
         tray.setIcon(tray_icon(s))
-        tray.setToolTip(f"{APP}\n{P.TEXTS.get(s, s)}")
+        tray.setToolTip(f"{APP} – {pname}\n{P.TEXTS.get(s, s)}")
         status_act.setText(P.TEXTS.get(s, s))
         pause_act.setText("Pokračovat v synchronizaci" if worker.paused else "Pozastavit synchronizaci")
         wtimer.start()

@@ -21,6 +21,14 @@ Verze: viz soubor `VERSION`. Licence: MIT (`LICENSE`).
 - GUI: Přehled, Průběh přenosů, Historie (trvalá, export CSV), Logy, Nastavení, tmavý i světlý motiv
 - Linux/KDE: volitelně overlay ikony stavu (plugin) a menu „Sdílený odkaz“ v Dolphinu – aplikace funguje i bez pluginu
 
+## pCloud
+
+Vedle OneDrivu umí aplikace synchronizovat i **pCloud**. V Nastavení → Služby a účty zvol *Přidat pCloud*, otevři
+nový účet a přihlas se jen e-mailem a heslem. Složka se synchronizuje do `~/pCloud` (Windows `pCloud-Klient`).
+Každý účet běží jako samostatná instance (`onedrive-klient --account pcloud`) s vlastní ikonou v liště, nastavením,
+historií a logy. Heslo jde pouze na servery pCloudu, ukládá se jen přístupový token. Evropská a americká oblast se
+pozná sama. Účty s dvoufázovým ověřením se nepodporují. Funkce byla ověřena proti simulovanému API, ne proti živému účtu.
+
 ## Struktura složky
 
 ```

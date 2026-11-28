@@ -18,6 +18,7 @@ Source9:        install-dolphin-plugin.sh
 Source10:       CMakeLists.txt
 Source11:       onedriveoverlay.cpp
 Source12:       onedriveoverlay.json
+Source13:       odpcloud.py
 Requires:       python3
 Requires:       python3-pyqt6
 Requires:       python3-pyqt6-webengine
@@ -45,6 +46,7 @@ install -Dm644 %{SOURCE0} %{buildroot}%{_datadir}/onedrive-klient/odcore.py
 install -Dm644 %{SOURCE1} %{buildroot}%{_datadir}/onedrive-klient/onedrive-native.py
 install -Dm644 %{SOURCE6} %{buildroot}%{_datadir}/onedrive-klient/odwidgets.py
 install -Dm644 %{SOURCE7} %{buildroot}%{_datadir}/onedrive-klient/odpages.py
+install -Dm644 %{SOURCE13} %{buildroot}%{_datadir}/onedrive-klient/odpcloud.py
 install -Dm644 %{SOURCE3} %{buildroot}%{_datadir}/applications/onedrive-klient.desktop
 install -Dm644 %{SOURCE4} %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/onedrive-klient.svg
 install -Dm644 %{SOURCE8} %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/onedrive-klient.png
@@ -63,5 +65,7 @@ install -Dm644 %{SOURCE12} %{buildroot}%{_datadir}/onedrive-klient/dolphin/onedr
 %{_datadir}/kio/servicemenus/onedrive-klient.desktop
 
 %changelog
+* Sat Nov 28 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
+- Podpora pCloudu, více účtů
 * Sat Nov 07 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
 - Paralelní přenosy a omezení rychlosti, rozpoznání přejmenování, okno pro řešení konfliktů (porovnání a slučování)

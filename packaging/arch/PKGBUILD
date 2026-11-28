@@ -11,14 +11,14 @@ optdepends=('wl-clipboard: kopírování sdílených odkazů'
             'libnotify: oznámení z menu Dolphinu'
             'glib2: přesun smazaných souborů do koše'
             'onedrive-klient-dolphin: overlay ikony v Dolphinu')
-source=(odcore.py odwidgets.py odpages.py onedrive-native.py onedrive-klient
+source=(odcore.py odpcloud.py odwidgets.py odpages.py onedrive-native.py onedrive-klient
         onedrive-klient.desktop onedrive-servicemenu.desktop onedrive-klient.svg onedrive-klient.png
         install-dolphin-plugin.sh CMakeLists.txt onedriveoverlay.cpp onedriveoverlay.json)
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm755 onedrive-klient "$pkgdir/usr/bin/onedrive-klient"
-  for f in odcore.py odwidgets.py odpages.py onedrive-native.py; do
+  for f in odcore.py odpcloud.py odwidgets.py odpages.py onedrive-native.py; do
     install -Dm644 "$f" "$pkgdir/usr/share/onedrive-klient/$f"
   done
   install -Dm644 onedrive-klient.desktop "$pkgdir/usr/share/applications/onedrive-klient.desktop"

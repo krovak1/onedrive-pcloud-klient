@@ -1,5 +1,18 @@
 # Změny
 
+## 3.4.0 (2026-11-28)
+
+- **Podpora pCloudu:** přihlášení jen e-mailem a heslem (bez prohlížeče a portálů), obousměrná synchronizace
+  složky ~/pCloud (diff API: změny, mazání, přejmenování, přesuny), paralelní přenosy, omezení rychlosti,
+  konflikty (ponechat obě / porovnat / sloučit), kontrola SHA-1 při převzetí existujících souborů,
+  odkazy ke sdílení z Dolphinu. Heslo se pošle jen serveru pCloudu; ukládá se pouze přístupový token (chmod 600).
+  Evropská i americká oblast se pozná automaticky.
+- **Více účtů:** v Nastavení → Služby a účty lze přidat pCloud; každý účet běží jako samostatná instance
+  aplikace (vlastní ikona v liště, nastavení, historie a logy). OneDrive zůstává beze změny.
+- Texty v aplikaci se řídí aktivní službou (OneDrive / pCloud).
+- Omezení: účty pCloudu s dvoufázovým ověřením se nepodporují; pCloud ověřen jen proti simulovanému API.
+- Testy: 28 + 15 (pCloud) + zkouška GUI.
+
 ## 3.3.0 (2026-11-20)
 
 - **Paralelní přenosy:** soubory se stahují a nahrávají souběžně (výchozí 4, nastavitelné 1–8 v Nastavení → Synchronizace).

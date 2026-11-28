@@ -7,7 +7,7 @@ ROOT = Path(SPECPATH).resolve().parent.parent
 a = Analysis(
     [str(ROOT / "src" / "onedrive-native.py")],
     pathex=[str(ROOT / "src")],
-    hiddenimports=["odcore", "odwidgets", "odpages", "send2trash"],
+    hiddenimports=["odcore", "odpcloud", "odwidgets", "odpages", "send2trash"],
     datas=[],
     excludes=["tkinter"],
 )

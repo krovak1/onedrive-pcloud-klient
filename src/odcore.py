@@ -144,6 +144,8 @@ class Config:
         "allow_mass_delete": False,
         "theme": "dark", "notifications": True, "realtime": True, "log_level": "INFO",
         "max_parallel": 4, "limit_down": 0, "limit_up": 0,          # souběžné přenosy; omezení v kB/s (0 = bez omezení)
+        "provider": "onedrive",                                      # "onedrive" | "pcloud"
+        "pcloud_hosts": [], "pcloud_scheme": "https",                # jen pro zkoušení; výchozí jsou servery pCloudu
     }
 
     def __init__(self, conf_dir=CONF_DIR):
@@ -151,11 +153,15 @@ class Config:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.file = self.dir / "config.json"
         self.data = json.loads(json.dumps(self.DEFAULTS))
+        loaded = {}
         if self.file.exists():
             try:
-                self.data.update(json.loads(self.file.read_text()))
+                loaded = json.loads(self.file.read_text())
             except (OSError, ValueError):
-                pass
+                loaded = {}
+        self.data.update(loaded)
+        if "sync_dir" not in loaded and self.data.get("provider") == "pcloud":
+            self.data["sync_dir"] = str(Path.home() / ("pCloud-Klient" if IS_WIN else "pCloud"))
 
     def __getitem__(self, k):
         return self.data[k]
@@ -176,6 +182,67 @@ class Config:
     @property
     def root(self):
         return Path(self.data["sync_dir"]).expanduser()
+
+
+PROVIDER_NAMES = {"onedrive": "OneDrive", "pcloud": "pCloud"}
+
+
+def load_accounts(conf_root=None):
+    """Seznam účtů [{id, provider, dir}]. Výchozí účet OneDrive žije přímo v kořenové složce (zpětná kompatibilita)."""
+    root = Path(conf_root or CONF_DIR)
+    try:
+        accounts = json.loads((root / "accounts.json").read_text())
+    except (OSError, ValueError):
+        accounts = []
+    if not any(a.get("id") == "onedrive" for a in accounts):
+        accounts.insert(0, {"id": "onedrive", "provider": "onedrive", "dir": str(root)})
+    return accounts
+
+
+def save_accounts(accounts, conf_root=None):
+    root = Path(conf_root or CONF_DIR)
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = root / "accounts.json.tmp"
+    tmp.write_text(json.dumps(accounts, indent=1, ensure_ascii=False))
+    tmp.replace(root / "accounts.json")
+
+
+def add_account(provider, conf_root=None):
+    """Přidá účet (nejvýš jeden na poskytovatele); vrátí jeho záznam."""
+    root = Path(conf_root or CONF_DIR)
+    accounts = load_accounts(root)
+    for a in accounts:
+        if a["provider"] == provider:
+            return a
+    acc = {"id": provider, "provider": provider, "dir": str(root / "accounts" / provider)}
+    Path(acc["dir"]).mkdir(parents=True, exist_ok=True)
+    cfg_file = Path(acc["dir"]) / "config.json"
+    if not cfg_file.exists():
+        cfg_file.write_text(json.dumps({"provider": provider}))
+    accounts.append(acc)
+    save_accounts(accounts, root)
+    return acc
+
+
+def remove_account(acc_id, conf_root=None):
+    """Odebere účet ze seznamu (soubory v počítači i nastavení zůstanou). Výchozí účet OneDrive odebrat nejde."""
+    if acc_id == "onedrive":
+        return False
+    root = Path(conf_root or CONF_DIR)
+    save_accounts([a for a in load_accounts(root) if a["id"] != acc_id], root)
+    return True
+
+
+def find_account_for_path(path, conf_root=None):
+    """Najde účet, do jehož synchronizované složky soubor patří: (účet, konfigurace, relativní cesta) nebo None."""
+    for acc in load_accounts(conf_root):
+        cfg = Config(acc["dir"])
+        try:
+            rel = Path(path).resolve().relative_to(cfg.root.resolve())
+        except ValueError:
+            continue
+        return acc, cfg, rel.as_posix()
+    return None
 
 
 # ---------------------------------------------------------------- OAuth2
@@ -735,12 +802,29 @@ class ConflictStore:
         return note
 
 
+def make_auth(cfg):
+    """Přihlášení podle poskytovatele účtu."""
+    if cfg["provider"] == "pcloud":
+        from odpcloud import PCloudAuth
+        return PCloudAuth(cfg)
+    return Auth(cfg)
+
+
+def make_backend(cfg, auth):
+    """Klient serveru podle poskytovatele účtu (stejné rozhraní: delta, download, upload, mkdir, move, delete…)."""
+    if cfg["provider"] == "pcloud":
+        from odpcloud import PCloudClient
+        return PCloudClient(cfg, auth)
+    return Graph(cfg, auth)
+
+
 # ---------------------------------------------------------------- synchronizační engine
 class Engine:
     def __init__(self, cfg, auth, graph=None, log=None, on_active=None, on_event=None,
                  on_transfer=None, on_plan=None):
         self.cfg, self.auth = cfg, auth
-        self.g = graph or Graph(cfg, auth)
+        self.g = graph or make_backend(cfg, auth)
+        self.tag = "" if cfg["provider"] == "onedrive" else f"[{PROVIDER_NAMES.get(cfg['provider'], cfg['provider'])}] "
         self.log_cb = log or (lambda kind, msg: None)
         self.on_active = on_active or (lambda paths: None)
         self.on_event = on_event or (lambda kind, path, size, note: None)
@@ -837,7 +921,7 @@ class Engine:
         trash_path(self.cfg, path)
 
     def log(self, kind, msg):
-        log.log(LEVELS.get(kind, logging.INFO), msg)
+        log.log(LEVELS.get(kind, logging.INFO), self.tag + msg)
         self.log_cb(kind, msg)
 
     def _hist(self, kind, path, size=0, note=""):
@@ -1063,6 +1147,8 @@ class Engine:
                 return False
             return self._queue_download(i, dst, path, c)
         if row["lmtime"] is None:
+            if not c["sha1"] and hasattr(self.g, "sha1_of") and os.path.getsize(dst) == c["size"]:
+                c["sha1"] = self.g.sha1_of(i)             # poskytovatel bez hashe v seznamu změn (pCloud): zjistit na požádání
             if self._same(dst, c):
                 self._mark(i, dst, c)
                 return False
