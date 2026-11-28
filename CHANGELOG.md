@@ -1,5 +1,10 @@
 # Změny
 
+## 3.4.6 (2026-11-28)
+
+- **pCloud je oranžový:** okno, tlačítka, grafy i ikona v liště mají u účtu pCloud oranžovou barvu (OneDrive zůstává modrý),
+  takže je na první pohled vidět, ve kterém účtu právě jsi.
+
 ## 3.4.5 (2026-11-28)
 
 - **pCloud:** když server odmítne rekurzivní výpis kořene (chyba 1101), strom se načte složku po složce.

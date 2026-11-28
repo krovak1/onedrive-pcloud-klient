@@ -41,8 +41,9 @@ _tray_icons = {}
 def tray_icon(state):
     colors = {"idle": "#3ecf6b", "syncing": "#4c8dff", "paused": "#8b94a5", "offline": "#8b94a5",
               "error": "#ff6363", "noauth": "#ffb43a"}
-    if state in _tray_icons:
-        return _tray_icons[state]
+    pc = W.PROVIDER["name"] == "pcloud"
+    if (state, pc) in _tray_icons:
+        return _tray_icons[(state, pc)]
     pm = QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
@@ -52,7 +53,7 @@ def tray_icon(state):
     cloud.addEllipse(18, 10, 32, 32)
     cloud.addEllipse(34, 22, 26, 28)
     cloud.addRoundedRect(16, 30, 34, 22, 11, 11)
-    p.fillPath(cloud, QColor("#2b88d8"))
+    p.fillPath(cloud, QColor("#ff8a2b" if pc else "#2b88d8"))
     p.setBrush(QColor(colors.get(state, "#8b94a5")))
     p.setPen(QPen(QColor("#11151b"), 3))
     p.drawEllipse(36, 36, 26, 26)
@@ -72,8 +73,8 @@ def tray_icon(state):
         p.drawLine(49, 42, 49, 51)
         p.drawPoint(49, 56)
     p.end()
-    _tray_icons[state] = QIcon(pm)
-    return _tray_icons[state]
+    _tray_icons[(state, pc)] = QIcon(pm)
+    return _tray_icons[(state, pc)]
 
 
 # ---------------------------------------------------------------- měření rychlosti
@@ -590,6 +591,7 @@ def main():
     cfg = Config(acc["dir"])
     pname = PROVIDER_NAMES.get(cfg["provider"], "OneDrive")
     P.set_provider(pname)
+    W.set_provider(cfg["provider"])
     app.setApplicationDisplayName(APP if pname == "OneDrive" else f"{APP} – {pname}")
     setup_logging(cfg.dir, cfg["log_level"])
     W.set_theme(cfg["theme"])

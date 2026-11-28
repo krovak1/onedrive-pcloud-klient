@@ -32,6 +32,10 @@ cfg = odcore.Config(acc["dir"])
 cfg["pcloud_scheme"], cfg["pcloud_hosts"] = "http", [HOSTS["us"], HOSTS["eu"]]
 cfg["sync_dir"] = str(TMP / "pCloud")
 P.set_provider("pCloud")
+import odwidgets as W  # noqa: E402
+W.set_provider("pcloud")
+W.set_theme("dark")
+app.setStyleSheet(W.stylesheet())
 auth = odcore.make_auth(cfg)
 worker = app_mod.Worker(cfg, auth)
 ctl = app_mod.Ctl(cfg, auth, worker, "pcloud")

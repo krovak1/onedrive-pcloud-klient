@@ -13,7 +13,15 @@ THEMES = {
                   text="#19202c", muted="#667185", accent="#2f6fe4", accent2="#2459c2", ok="#1f9d4d",
                   warn="#c77a00", err="#d93a3a", input="#ffffff", hover="#edf0f6", sel="#e4edff"),
 }
+# barva služby: pCloud je oranžový, aby se okna a ikony jednotlivých účtů nepletly
+PROVIDER_ACCENT = {"pcloud": {"dark": dict(accent="#ff8a2b", accent2="#e97712", sel="#3a2a1a"),
+                              "light": dict(accent="#e8731a", accent2="#c75f0e", sel="#ffeedd")}}
+PROVIDER = {"name": "onedrive"}
 C = dict(THEMES["dark"])          # aktuální barvy (jeden sdílený slovník)
+
+
+def set_provider(name):
+    PROVIDER["name"] = name
 
 
 class _Bus(QObject):
@@ -38,6 +46,7 @@ def make_palette():
 def set_theme(name):
     C.clear()
     C.update(THEMES.get(name, THEMES["dark"]))
+    C.update(PROVIDER_ACCENT.get(PROVIDER["name"], {}).get("light" if name == "light" else "dark", {}))
     _icon_cache.clear()
     app = QApplication.instance()
     if app is not None:

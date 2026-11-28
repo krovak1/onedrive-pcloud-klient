@@ -66,6 +66,8 @@ install -Dm644 %{SOURCE12} %{buildroot}%{_datadir}/onedrive-klient/dolphin/onedr
 
 %changelog
 * Sat Nov 28 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
+- pCloud má oranžový vzhled a ikonu
+* Sat Nov 28 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
 - pCloud: výpis složek po jedné při chybě 1101
 * Sat Nov 28 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
 - pCloud: přesnější chybové hlášky
