@@ -42,7 +42,7 @@ def _p(text):
 def set_provider(name):
     global PNAME
     PNAME = name
-VERSION = "3.4.1"
+VERSION = "3.4.2"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -265,27 +265,30 @@ class HistoryModel(QAbstractTableModel):
 if HAVE_WEB:
     class LoginPageWeb(QWebEnginePage):
         captured = pyqtSignal(str)
+        marker = "/oauth2/nativeclient"
 
         def acceptNavigationRequest(self, url, nav_type, is_main_frame):
             s = url.toString()
-            if "/oauth2/nativeclient" in s:      # zachytit kód dřív, než Microsoft přesměruje na /wrongplace
+            if self.marker in s:      # zachytit kód dřív, než Microsoft přesměruje na /wrongplace
                 self.captured.emit(s)
                 return False
             return super().acceptNavigationRequest(url, nav_type, is_main_frame)
 
     class LoginDialog(QDialog):
-        def __init__(self, auth, parent=None):
+        def __init__(self, auth, parent=None, pcloud=False):
             super().__init__(parent)
-            self.auth, self.busy, self.task = auth, False, None
-            self.setWindowTitle("Přihlášení k Microsoft účtu")
+            self.auth, self.busy, self.task, self.pcloud = auth, False, None, pcloud
+            self.setWindowTitle("Přihlášení k pCloudu" if pcloud else "Přihlášení k Microsoft účtu")
             self.resize(520, 720)
             lay = QVBoxLayout(self)
             lay.setContentsMargins(0, 0, 0, 0)
-            self.info = label("Přihlas se svým Microsoft účtem.", "muted", True)
+            self.info = label("Přihlas se ke svému pCloudu." if pcloud else "Přihlas se svým Microsoft účtem.", "muted", True)
             self.info.setContentsMargins(16, 12, 16, 8)
             lay.addWidget(self.info)
             self.profile = QWebEngineProfile(self)      # soukromý profil, nic se neukládá
             self.page = LoginPageWeb(self.profile, self)
+            if pcloud:
+                self.page.marker = "localhost:53682"
             self.page.captured.connect(self.on_captured)
             self.view = QWebEngineView(self)
             self.view.setPage(self.page)
@@ -293,7 +296,7 @@ if HAVE_WEB:
             self.restart()
 
         def restart(self):
-            self.flow = self.auth.begin_native()
+            self.flow = self.auth.begin_web() if self.pcloud else self.auth.begin_native()
             self.view.setVisible(True)
             self.view.load(QUrl(self.flow["url"]))
 
@@ -303,7 +306,8 @@ if HAVE_WEB:
             self.busy = True
             self.view.setVisible(False)
             self.info.setText("Dokončuji přihlášení…")
-            self.task = Task(lambda: self.auth.finish_native(self.flow, url), self)
+            fin = self.auth.finish_web if self.pcloud else self.auth.finish_native
+            self.task = Task(lambda: fin(self.flow, url), self)
             self.task.result.connect(self.on_finished)
             self.task.start()
 
@@ -1939,12 +1943,21 @@ class LoginPage(Page):
         self.adv_btn = QPushButton("Pokročilé: vlastní registrace aplikace")
         self.adv_btn.setObjectName("ghost")
         self.adv_btn.clicked.connect(lambda: self.cid.setVisible(not self.cid.isVisible()))
-        self.adv_btn.setVisible(not self.pcloud)
+        if self.pcloud:
+            self.adv_btn.setText("Přihlásit přes web pCloudu (vlastní ID aplikace)")
         card.lay.addWidget(self.adv_btn)
-        self.cid = QLineEdit(ctl.cfg["client_id"])
-        self.cid.setPlaceholderText("ID aplikace (GUID) – přihlášení proběhne v prohlížeči")
-        self.cid.setVisible(bool(ctl.cfg["client_id"]))
+        self.cid = QLineEdit(ctl.cfg.data.get("pcloud_client_id", "") if self.pcloud else ctl.cfg["client_id"])
+        self.cid.setPlaceholderText("ID aplikace z pCloud My Apps (Redirect URI: http://localhost:53682/)" if self.pcloud
+                                    else "ID aplikace (GUID) – přihlášení proběhne v prohlížeči")
+        self.cid.setVisible(bool(self.cid.text()))
         card.lay.addWidget(self.cid)
+        self.web_btn = QPushButton("Pokračovat přes web")
+        self.web_btn.setVisible(False)
+        self.web_btn.clicked.connect(self.login_web)
+        self.cid.setVisible(bool(self.cid.text()))
+        self.web_btn.setVisible(self.pcloud and bool(self.cid.text()))
+        self.adv_btn.clicked.connect(lambda: self.web_btn.setVisible(self.pcloud and self.cid.isVisible()))
+        card.lay.addWidget(self.web_btn)
         row.addWidget(card)
         row.addStretch(1)
         outer.addLayout(row)
@@ -1972,6 +1985,14 @@ class LoginPage(Page):
         self.msg.setText("")
         self.btn.setEnabled(False)
         self.ctl.login(cid, self.parent_window(), self.done)
+
+    def login_web(self):
+        cid = self.cid.text().strip()
+        if not cid:
+            self.msg.setText("Zadej ID aplikace z pCloud My Apps.")
+            return
+        self.msg.setText("")
+        self.ctl.login_pcloud_web(cid, self.window(), self.done)
 
     def parent_window(self):
         return self.window()

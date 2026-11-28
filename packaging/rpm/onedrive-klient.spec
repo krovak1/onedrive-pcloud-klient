@@ -66,6 +66,8 @@ install -Dm644 %{SOURCE12} %{buildroot}%{_datadir}/onedrive-klient/dolphin/onedr
 
 %changelog
 * Sat Nov 28 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
+- pCloud: přihlášení přes web
+* Sat Nov 28 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
 - pCloud: dvoufázové ověření
 * Sat Nov 28 2026 Marek Chromý <noreply@example.com> - @VERSION@-1
 - Podpora pCloudu, více účtů

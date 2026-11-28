@@ -325,5 +325,30 @@ def t_account_registry():
     assert [a["id"] for a in odcore.load_accounts(root)] == ["onedrive"]
 
 
+@test
+def t_web_login_token_flow():
+    cfg = Config(TMP / "web" / "conf")
+    cfg["provider"], cfg["pcloud_scheme"] = "pcloud", "http"
+    auth = odcore.make_auth(cfg)
+    try:
+        auth.begin_web()
+        raise AssertionError("bez ID aplikace to musí selhat")
+    except odcore.AuthError:
+        pass
+    cfg["pcloud_client_id"] = "ABC123"
+    flow = auth.begin_web()
+    assert "my.pcloud.com/oauth2/authorize" in flow["url"] and "client_id=ABC123" in flow["url"]
+    assert "response_type=token" in flow["url"]
+    F.tokens["webtok"] = "marek@example.com"
+    url = f"{flow['redirect']}#access_token=webtok&token_type=bearer&uid=1&state={flow['state']}&locationid=1&hostname={HOSTS['us']}"
+    auth.finish_web(flow, url)
+    assert auth.logged_in() and auth.email == "marek@example.com" and auth.host == HOSTS["us"]
+    try:
+        auth.finish_web(flow, url.replace(flow["state"], "jine"))
+        raise AssertionError("špatný state musí selhat")
+    except odcore.AuthError:
+        pass
+
+
 print(f"\nVŠECH {len(passed)} TESTŮ PCLOUDU PROŠLO")
 shutil.rmtree(TMP, ignore_errors=True)

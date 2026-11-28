@@ -1,5 +1,10 @@
 # Změny
 
+## 3.4.2 (2026-11-28)
+
+- **pCloud:** přihlášení přes web (OAuth2 ve vestavěném okně). Vyžaduje ID vlastní aplikace z pCloud My Apps
+  (Redirect URI `http://localhost:53682/`); heslo aplikace nevidí. Ověřeno jen na simulaci.
+
 ## 3.4.1 (2026-11-28)
 
 - **pCloud:** podpora dvoufázového ověření – po zadání e-mailu a hesla se zobrazí políčko pro kód z ověřovací aplikace.

@@ -460,6 +460,17 @@ class Ctl(QObject):
         self.login_thread.result.connect(finished)
         self.login_thread.start()
 
+    def login_pcloud_web(self, cid, parent, cb):
+        if not P.HAVE_WEB:
+            cb(False, "Chybí vestavěný prohlížeč (python3-pyqt6-webengine).")
+            return
+        self.cfg["pcloud_client_id"] = cid
+        ok = P.LoginDialog(self.auth, parent, pcloud=True).exec()
+        if ok:
+            self.auth_changed.emit()
+            self.worker.wake()
+        cb(bool(ok), "" if ok else "Přihlášení bylo zrušeno.")
+
     def login(self, cid, parent, cb):
         def finished(ok, msg):
             if ok:

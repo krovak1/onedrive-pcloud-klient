@@ -4,6 +4,7 @@ Má stejné rozhraní jako Graph (OneDrive) z odcore.py, takže ho synchronizač
 Identifikátory jsou předpony: "d123" = složka, "f456" = soubor (ve pCloudu mají složky a soubory vlastní číslování).
 """
 import email.utils
+import base64
 import json
 import os
 import secrets
@@ -128,6 +129,36 @@ class PCloudAuth:
         raise AuthError(text or "Přihlášení se nezdařilo", reauth=False)
 
     need_code = False
+    REDIRECT = "http://localhost:53682/"
+
+    def begin_web(self):
+        """Přihlášení přes web pCloudu (OAuth2, token flow). Vyžaduje ID vlastní aplikace z pCloud My Apps."""
+        cid = (self.cfg.data.get("pcloud_client_id") or "").strip()
+        if not cid:
+            raise AuthError("Chybí ID aplikace pCloudu.", reauth=False)
+        state = base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("=")
+        q = urllib.parse.urlencode({"client_id": cid, "response_type": "token",
+                                    "redirect_uri": self.REDIRECT, "state": state})
+        return {"url": "https://my.pcloud.com/oauth2/authorize?" + q, "state": state, "redirect": self.REDIRECT}
+
+    def finish_web(self, flow, url):
+        frag = urllib.parse.parse_qs(urllib.parse.urlsplit(url).fragment or urllib.parse.urlsplit(url).query)
+        f = {k: v[0] for k, v in frag.items()}
+        if f.get("error") or not f.get("access_token"):
+            raise AuthError(f.get("error_description") or f.get("error") or "pCloud nevrátil přístupový token.", reauth=False)
+        if f.get("state") != flow["state"]:
+            raise AuthError("Neplatná odpověď (state).", reauth=False)
+        host = f.get("hostname") or (HOSTS[1] if f.get("locationid") == "2" else HOSTS[0])
+        req = urllib.request.Request(f"{self.scheme}://{host}/userinfo?" + urllib.parse.urlencode({"auth": f["access_token"]}))
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                res = json.load(r)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+            raise NetError(str(getattr(e, "reason", e))) from None
+        if res.get("result") != 0:
+            raise AuthError(res.get("error") or "Token nebyl přijat.", reauth=False)
+        with self.lock:
+            self._store({"auth": f["access_token"], "host": host, "email": res.get("email", "")})
 
     def login(self, email_, password, code=""):
         """Zkusí obě oblasti pCloudu (USA a Evropa); účet je vždy jen v jedné z nich."""
