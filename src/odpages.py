@@ -38,7 +38,7 @@ PNAME = BRAND["service"]                # OneDrive | pCloud
 
 def _p(text):
     return text.replace("OneDrive", PNAME)
-VERSION = "4.1.2"
+VERSION = "4.1.3"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -160,7 +160,10 @@ class LoginThread(QThread):
 
     def run(self):
         try:
-            self.auth.login(lambda u: self.url.emit(u), cancel=self.cancel)
+            if hasattr(self.auth, "login_browser"):      # pCloud (OAuth v prohlížeči)
+                self.auth.login_browser(lambda u: self.url.emit(u), cancel=self.cancel)
+            else:
+                self.auth.login(lambda u: self.url.emit(u), cancel=self.cancel)
             self.result.emit(True, "")
         except Exception as e:  # noqa: BLE001
             self.result.emit(False, str(e) or type(e).__name__)

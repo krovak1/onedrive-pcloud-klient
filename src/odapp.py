@@ -438,20 +438,30 @@ class Ctl(QObject):
         self.login_thread.start()
 
     def login_pcloud_web(self, cid, parent, cb):
-        if not P.HAVE_WEB:
-            cb(False, "Chybí vestavěný prohlížeč (python3-pyqt6-webengine).")
-            return
+        """Přihlášení přes web pCloudu: OAuth v systémovém prohlížeči (vlastní nebo vestavěné ID aplikace)."""
         from odpcloud import DEFAULT_CLIENT_ID
-        if cid or DEFAULT_CLIENT_ID:       # OAuth s vlastním nebo vestavěným ID aplikace (token nevyprší jako webová relace)
-            if cid:
-                self.cfg["pcloud_client_id"] = cid
-            ok = P.LoginDialog(self.auth, parent, pcloud=True).exec()
-        else:
+        if cid:
+            self.cfg["pcloud_client_id"] = cid
+        if not (cid or DEFAULT_CLIENT_ID):
+            if not P.HAVE_WEB:
+                cb(False, "Chybí vestavěný prohlížeč (python3-pyqt6-webengine).")
+                return
             ok = P.PCloudWebDialog(self.auth, parent).exec()
-        if ok:
-            self.auth_changed.emit()
-            self.worker.wake()
-        cb(bool(ok), "" if ok else "Přihlášení bylo zrušeno.")
+            if ok:
+                self.auth_changed.emit()
+                self.worker.wake()
+            cb(bool(ok), "" if ok else "Přihlášení bylo zrušeno.")
+            return
+
+        def finished(ok, msg):
+            if ok:
+                self.auth_changed.emit()
+                self.worker.wake()
+            cb(ok, msg)
+        self.login_thread = P.LoginThread(self.auth)
+        self.login_thread.url.connect(lambda u: QDesktopServices.openUrl(QUrl(u)))
+        self.login_thread.result.connect(finished)
+        self.login_thread.start()
 
     def login(self, cid, parent, cb):
         def finished(ok, msg):

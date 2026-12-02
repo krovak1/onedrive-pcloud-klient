@@ -4,6 +4,7 @@ Má stejné rozhraní jako Graph (OneDrive) z odcore.py, takže ho synchronizač
 Identifikátory jsou předpony: "d123" = složka, "f456" = soubor (ve pCloudu mají složky a soubory vlastní číslování).
 """
 import email.utils
+import http.server
 import base64
 import json
 import os
@@ -169,6 +170,8 @@ class PCloudAuth:
     def finish_web(self, flow, url):
         frag = urllib.parse.parse_qs(urllib.parse.urlsplit(url).fragment or urllib.parse.urlsplit(url).query)
         f = {k: v[0] for k, v in frag.items()}
+        if not f.get("access_token"):
+            log.warning("pCloud OAuth: odpověď bez tokenu, přišly parametry: %s", ", ".join(sorted(f)) or "žádné")
         if f.get("error") or not f.get("access_token"):
             raise AuthError(f.get("error_description") or f.get("error") or "pCloud nevrátil přístupový token.", reauth=False)
         if f.get("state") != flow["state"]:
@@ -184,6 +187,53 @@ class PCloudAuth:
             raise AuthError(res.get("error") or "Token nebyl přijat.", reauth=False)
         with self.lock:
             self._store({"auth": f["access_token"], "host": host, "email": res.get("email", "")})
+
+    PAGE = ("<!doctype html><meta charset=utf-8><title>pCloud</title><body style=\"font-family:sans-serif;text-align:center;margin-top:20vh\">"
+            "<h2 id=m>Dokončuji přihlášení…</h2><script>"
+            "var q=location.hash.substring(1)||location.search.substring(1);"
+            "fetch('/cb?'+q).then(function(){document.getElementById('m').textContent='Hotovo, toto okno můžeš zavřít a vrátit se do aplikace.'})"
+            ".catch(function(){document.getElementById('m').textContent='Nepodařilo se předat přihlášení aplikaci.'});"
+            "</script></body>")
+
+    def login_browser(self, open_url, cancel=None, timeout=300):
+        """Přihlášení v systémovém prohlížeči: OAuth (token flow), odpověď zachytí lokální server na localhost:53682."""
+        flow = self.begin_web()
+        got = {}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                if self.path.startswith("/cb"):
+                    got["q"] = self.path[4:]
+                    body = b"ok"
+                    ctype = "text/plain"
+                else:
+                    body = PCloudAuth.PAGE.encode()
+                    ctype = "text/html; charset=utf-8"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        port = int(urllib.parse.urlsplit(self.REDIRECT).port or 53682)
+        try:
+            srv = http.server.HTTPServer(("127.0.0.1", port), H)
+        except OSError as e:
+            raise AuthError(f"Nelze otevřít lokální port {port} pro přihlášení: {e}", reauth=False) from None
+        srv.timeout = 0.4
+        try:
+            open_url(flow["url"])
+            end = time.time() + timeout
+            while "q" not in got:
+                if (cancel is not None and cancel.is_set()) or time.time() > end:
+                    raise AuthError("Přihlášení bylo zrušeno nebo vypršel čas.", reauth=False)
+                srv.handle_request()
+        finally:
+            srv.server_close()
+        self.finish_web(flow, self.REDIRECT + "#" + got["q"])
 
     def login(self, email_, password, code=""):
         """Zkusí obě oblasti pCloudu (USA a Evropa); účet je vždy jen v jedné z nich."""

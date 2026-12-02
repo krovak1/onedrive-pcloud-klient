@@ -1,5 +1,9 @@
 # Změny
 
+## 4.1.3 (2026-12-02)
+
+- pCloud: přihlášení přes web běží v systémovém prohlížeči (OAuth, lokální přijímač na localhost:53682) – ve vestavěném okně nešlo kliknout na Povolit a token se nezachytil. Při chybě se do logu zapíšou názvy vrácených parametrů.
+
 ## 4.1.2 (2026-12-02)
 
 - pCloud: vestavěné ID aplikace (OAuth) – tlačítko „Přihlásit přes web pCloudu“ otevře oficiální autorizaci pCloudu, vlastní ID už není potřeba (zůstává v Pokročilém). OAuth token nevyprší jako webová relace.

@@ -352,6 +352,27 @@ def t_web_login_token_flow():
 
 
 @test
+def t_browser_oauth_login():
+    import threading
+    import urllib.request
+    cfg = Config(TMP / "brw" / "conf")
+    cfg["provider"], cfg["pcloud_scheme"] = "pcloud", "http"
+    auth = odcore.make_auth(cfg)
+    F.tokens["brtok"] = "marek@example.com"
+
+    def open_url(u):                  # „prohlížeč“: načte stránku přijímače a předá fragment jako JS
+        import urllib.parse
+        st = urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)["state"][0]
+        def go():
+            page = urllib.request.urlopen("http://127.0.0.1:53682/", timeout=5).read().decode()
+            assert "fetch('/cb?'" in page
+            urllib.request.urlopen(f"http://127.0.0.1:53682/cb?access_token=brtok&state={st}&locationid=1&hostname={HOSTS['us']}", timeout=5).read()
+        threading.Thread(target=go, daemon=True).start()
+    auth.login_browser(open_url, timeout=20)
+    assert auth.logged_in() and auth.email == "marek@example.com"
+
+
+@test
 def t_token_from_web_session():
     cfg = Config(TMP / "tok" / "conf")
     cfg["provider"], cfg["pcloud_scheme"] = "pcloud", "http"
