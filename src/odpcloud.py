@@ -49,6 +49,10 @@ def _num(item_id):
 
 
 # ---------------------------------------------------------------- přihlášení
+# ID aplikace „OneDrive Klient“ registrované v pCloud My Apps (veřejné; tajný klíč aplikace se nepoužívá)
+DEFAULT_CLIENT_ID = "FP1Y84oXQ18"
+
+
 class PCloudAuth:
     """Přihlášení jménem a heslem. Token (auth) se uloží do souboru s právy 600, heslo se nikam neukládá."""
 
@@ -134,7 +138,7 @@ class PCloudAuth:
 
     def begin_web(self):
         """Přihlášení přes web pCloudu (OAuth2, token flow). Vyžaduje ID vlastní aplikace z pCloud My Apps."""
-        cid = (self.cfg.data.get("pcloud_client_id") or "").strip()
+        cid = (self.cfg.data.get("pcloud_client_id") or "").strip() or DEFAULT_CLIENT_ID
         if not cid:
             raise AuthError("Chybí ID aplikace pCloudu.", reauth=False)
         state = base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("=")

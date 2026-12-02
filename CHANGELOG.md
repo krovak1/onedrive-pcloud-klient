@@ -1,5 +1,9 @@
 # Změny
 
+## 4.1.2 (2026-12-02)
+
+- pCloud: vestavěné ID aplikace (OAuth) – tlačítko „Přihlásit přes web pCloudu“ otevře oficiální autorizaci pCloudu, vlastní ID už není potřeba (zůstává v Pokročilém). OAuth token nevyprší jako webová relace.
+
 ## 4.1.1 (2026-11-28)
 
 - Windows: přihlašovací okno pCloudu už nezůstane bílé (softwarové vykreslování WebEngine, hlášení chyby načtení do okna a logu).

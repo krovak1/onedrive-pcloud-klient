@@ -334,11 +334,8 @@ def t_web_login_token_flow():
     cfg = Config(TMP / "web" / "conf")
     cfg["provider"], cfg["pcloud_scheme"] = "pcloud", "http"
     auth = odcore.make_auth(cfg)
-    try:
-        auth.begin_web()
-        raise AssertionError("bez ID aplikace to musí selhat")
-    except odcore.AuthError:
-        pass
+    import odpcloud
+    assert "client_id=" + odpcloud.DEFAULT_CLIENT_ID in auth.begin_web()["url"]     # vestavěné ID aplikace
     cfg["pcloud_client_id"] = "ABC123"
     flow = auth.begin_web()
     assert "my.pcloud.com/oauth2/authorize" in flow["url"] and "client_id=ABC123" in flow["url"]

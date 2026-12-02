@@ -441,8 +441,10 @@ class Ctl(QObject):
         if not P.HAVE_WEB:
             cb(False, "Chybí vestavěný prohlížeč (python3-pyqt6-webengine).")
             return
-        if cid:
-            self.cfg["pcloud_client_id"] = cid
+        from odpcloud import DEFAULT_CLIENT_ID
+        if cid or DEFAULT_CLIENT_ID:       # OAuth s vlastním nebo vestavěným ID aplikace (token nevyprší jako webová relace)
+            if cid:
+                self.cfg["pcloud_client_id"] = cid
             ok = P.LoginDialog(self.auth, parent, pcloud=True).exec()
         else:
             ok = P.PCloudWebDialog(self.auth, parent).exec()
