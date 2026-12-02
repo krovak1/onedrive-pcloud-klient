@@ -1,5 +1,9 @@
 # Změny
 
+## 4.1.4 (2026-12-02)
+
+- pCloud: OAuth token se posílá v parametru `access_token` (ne `auth`); dřív ho pCloud odmítl hláškou „Log in failed.“ i po úspěšném povolení v prohlížeči.
+
 ## 4.1.3 (2026-12-02)
 
 - pCloud: přihlášení přes web běží v systémovém prohlížeči (OAuth, lokální přijímač na localhost:53682) – ve vestavěném okně nešlo kliknout na Povolit a token se nezachytil. Při chybě se do logu zapíšou názvy vrácených parametrů.

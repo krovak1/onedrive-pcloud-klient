@@ -91,6 +91,11 @@ class PCloudAuth:
 
     access_token = token                               # kompatibilita s Auth (OneDrive)
 
+    @property
+    def param(self):
+        """OAuth tokeny pCloud přijímá jen v parametru access_token, tokeny z přihlášení heslem / webu v parametru auth."""
+        return "access_token" if self.tok.get("oauth") else "auth"
+
     def invalidate(self):
         pass
 
@@ -177,7 +182,7 @@ class PCloudAuth:
         if f.get("state") != flow["state"]:
             raise AuthError("Neplatná odpověď (state).", reauth=False)
         host = f.get("hostname") or (HOSTS[1] if f.get("locationid") == "2" else HOSTS[0])
-        req = urllib.request.Request(f"{self.scheme}://{host}/userinfo?" + urllib.parse.urlencode({"auth": f["access_token"]}))
+        req = urllib.request.Request(f"{self.scheme}://{host}/userinfo?" + urllib.parse.urlencode({"access_token": f["access_token"]}))
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 res = json.load(r)
@@ -186,7 +191,7 @@ class PCloudAuth:
         if res.get("result") != 0:
             raise AuthError(res.get("error") or "Token nebyl přijat.", reauth=False)
         with self.lock:
-            self._store({"auth": f["access_token"], "host": host, "email": res.get("email", "")})
+            self._store({"auth": f["access_token"], "oauth": True, "host": host, "email": res.get("email", "")})
 
     PAGE = ("<!doctype html><meta charset=utf-8><title>pCloud</title><body style=\"font-family:sans-serif;text-align:center;margin-top:20vh\">"
             "<h2 id=m>Dokončuji přihlášení…</h2><script>"
@@ -301,7 +306,7 @@ class PCloudClient:
         """Zavolá metodu API a vrátí odpověď; chyby API se mění na GraphError / AuthError, výpadky sítě na NetError."""
         params = {k: v for k, v in params.items() if v is not None}
         for attempt in range(5):
-            params["auth"] = self.auth.token()
+            params[self.auth.param] = self.auth.token()
             req = urllib.request.Request(self._url(method), urllib.parse.urlencode(params).encode(),
                                          {"Content-Type": "application/x-www-form-urlencoded"})
             try:
@@ -319,7 +324,7 @@ class PCloudClient:
             if code in (4000, 5000, 5001) and attempt < 4:       # omezení počtu požadavků / chyba serveru: zkusit znovu
                 time.sleep(min(2 ** attempt * 2, 30))
                 continue
-            shown = {k: v for k, v in params.items() if k not in ("auth", "password")}
+            shown = {k: v for k, v in params.items() if k not in ("auth", "access_token", "password")}
             log.warning("pCloud %s selhalo: %s %s (parametry: %s)", method, code, res.get("error", ""), shown)
             self._raise(code, f'{method}: {res.get("error", "")}')
         raise NetError("Příliš mnoho pokusů")
@@ -463,7 +468,7 @@ class PCloudClient:
         parent, _, name = rel.rpartition("/")
         size = os.path.getsize(local)
         q = {"path": "/" + parent if parent else "/", "filename": name, "nopartial": 1,
-             "mtime": int(os.path.getmtime(local)), "auth": self.auth.token()}
+             "mtime": int(os.path.getmtime(local)), self.auth.param: self.auth.token()}
         boundary = "----odk" + secrets.token_hex(12)
         safe = name.replace('"', "%22").replace("\r", "").replace("\n", "")
         head = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{safe}"\r\n'

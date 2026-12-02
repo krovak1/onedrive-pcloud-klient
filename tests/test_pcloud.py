@@ -341,9 +341,11 @@ def t_web_login_token_flow():
     assert "my.pcloud.com/oauth2/authorize" in flow["url"] and "client_id=ABC123" in flow["url"]
     assert "response_type=token" in flow["url"]
     F.tokens["webtok"] = "marek@example.com"
+    F.oauth = getattr(F, "oauth", set()) | {"webtok", "brtok"}
     url = f"{flow['redirect']}#access_token=webtok&token_type=bearer&uid=1&state={flow['state']}&locationid=1&hostname={HOSTS['us']}"
     auth.finish_web(flow, url)
-    assert auth.logged_in() and auth.email == "marek@example.com" and auth.host == HOSTS["us"]
+    assert auth.logged_in() and auth.email == "marek@example.com" and auth.host == HOSTS["us"] and auth.param == "access_token"
+    assert odpcloud.PCloudClient(cfg, auth).call("userinfo")["email"] == "marek@example.com"
     try:
         auth.finish_web(flow, url.replace(flow["state"], "jine"))
         raise AssertionError("špatný state musí selhat")

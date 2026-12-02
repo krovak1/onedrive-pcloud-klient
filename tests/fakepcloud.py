@@ -216,6 +216,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             tok = secrets.token_hex(16)
             F.tokens[tok] = p["username"]
             return {"result": 0, "auth": tok, "email": p["username"], "quota": 10 ** 12, "usedquota": 5 * 10 ** 9}
+        oauth = getattr(F, "oauth", set())
+        if "access_token" in p:        # OAuth token se přijímá jen jako access_token (jinak „Log in failed.“ jako u pravého pCloudu)
+            p["auth"] = p["access_token"] if p["access_token"] in oauth else None
+        elif p.get("auth") in oauth:
+            return err(2000, "Log in failed.")
         if p.get("auth") not in F.tokens:
             return err(2094, "Invalid 'auth' provided.")
         if method == "userinfo":
