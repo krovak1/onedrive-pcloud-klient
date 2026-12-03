@@ -38,7 +38,7 @@ PNAME = BRAND["service"]                # OneDrive | pCloud
 
 def _p(text):
     return text.replace("OneDrive", PNAME)
-VERSION = "4.1.5"
+VERSION = "4.1.6"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",

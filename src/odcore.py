@@ -54,7 +54,7 @@ def _conf_root():
 
 CONF_DIR = _conf_root() / BRAND["conf"]
 LEGACY_PCLOUD_DIR = _conf_root() / "onedrive-native" / "accounts" / "pcloud"       # pCloud z verze 3.4 (jeden program, více účtů)
-SCOPES = "Files.ReadWrite Files.ReadWrite.All Sites.ReadWrite.All offline_access"
+SCOPES = "Files.ReadWrite Files.ReadWrite.All offline_access"
 # Vlastní registrace aplikace OneDrive Klient v Microsoft Entra (veřejný klient, přesměrování http://localhost).
 # ID je veřejné; tajný klíč se nepoužívá.
 DEFAULT_CLIENT_ID = "e42f2a6e-a6ac-4eb8-8a51-2e8083291ecc"

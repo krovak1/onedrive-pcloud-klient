@@ -1,5 +1,9 @@
 # Změny
 
+## 4.1.6 (2026-12-03)
+
+- OneDrive: scope `Sites.ReadWrite.All` odebrán (vyžaduje souhlas správce a aplikace ho nepoužívá); odpovídá oprávněním vlastní registrace v Microsoft Entra.
+
 ## 4.1.5 (2026-12-03)
 
 - OneDrive: vlastní registrace aplikace OneDrive Klient v Microsoft Entra místo cizího ID. Přihlášení běží v systémovém prohlížeči (OAuth + PKCE, přesměrování na `http://localhost`), bez vestavěného okna. Už přihlášení uživatelé zůstanou přihlášení: token si pamatuje ID, se kterým vznikl.
