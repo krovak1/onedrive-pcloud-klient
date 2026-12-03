@@ -55,9 +55,11 @@ def _conf_root():
 CONF_DIR = _conf_root() / BRAND["conf"]
 LEGACY_PCLOUD_DIR = _conf_root() / "onedrive-native" / "accounts" / "pcloud"       # pCloud z verze 3.4 (jeden program, více účtů)
 SCOPES = "Files.ReadWrite Files.ReadWrite.All Sites.ReadWrite.All offline_access"
-# Veřejné ID aplikace open-source klienta abraunegg/onedrive (registrované pro osobní i pracovní účty).
-# Díky němu není potřeba vlastní registrace; přesměrování je na "nativeclient" a zachytává ho vestavěné okno.
-DEFAULT_CLIENT_ID = "d50ca740-c83f-4d1b-b616-12c519384f0c"
+# Vlastní registrace aplikace OneDrive Klient v Microsoft Entra (veřejný klient, přesměrování http://localhost).
+# ID je veřejné; tajný klíč se nepoužívá.
+DEFAULT_CLIENT_ID = "e42f2a6e-a6ac-4eb8-8a51-2e8083291ecc"
+# ID, které používaly verze do 4.1.4 (abraunegg/onedrive): kvůli už přihlášeným uživatelům, jejich refresh token patří k němu.
+LEGACY_CLIENT_ID = "d50ca740-c83f-4d1b-b616-12c519384f0c"
 NATIVE_REDIRECT = "https://login.microsoftonline.com/common/oauth2/nativeclient"
 IGNORE = ("~$*", ".~lock.*", "*.odtmp", "*.part", "*.crdownload", ".DS_Store",
           "Thumbs.db", "desktop.ini", "*.tmp")
@@ -266,11 +268,12 @@ class Auth:
         self.tok = {}
         self.file.unlink(missing_ok=True)
 
-    def _store(self, tok):
+    def _store(self, tok, cid=None):
         self.tok = {
             "access_token": tok["access_token"],
             "refresh_token": tok.get("refresh_token") or self.tok.get("refresh_token"),
             "expires_at": time.time() + int(tok.get("expires_in", 3600)),
+            "client_id": cid or self.tok.get("client_id") or self._cid(),
         }
         tmp = self.file.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -279,7 +282,12 @@ class Auth:
         tmp.replace(self.file)
 
     def _cid(self):
-        return self.cfg["client_id"] or DEFAULT_CLIENT_ID
+        """Vlastní ID z nastavení; jinak ID, se kterým vznikl uložený token (starší tokeny: původní ID), jinak výchozí."""
+        if self.cfg["client_id"]:
+            return self.cfg["client_id"]
+        if self.tok.get("client_id"):
+            return self.tok["client_id"]
+        return LEGACY_CLIENT_ID if self.tok.get("refresh_token") else DEFAULT_CLIENT_ID
 
     def begin_native(self):
         """Začátek přihlášení ve vestavěném okně (bez vlastní registrace): vrátí URL stránky Microsoftu."""
@@ -308,9 +316,7 @@ class Auth:
 
     def login(self, open_url, timeout=300, cancel=None):
         """Authorization Code + PKCE, přesměrování na http://localhost:<port> (kód zachytí lokální server)."""
-        cid = self.cfg["client_id"]
-        if not cid:
-            raise AuthError("Chybí Client ID aplikace")
+        cid = self.cfg["client_id"] or DEFAULT_CLIENT_ID
         verifier = _b64u(secrets.token_bytes(48))
         challenge = _b64u(hashlib.sha256(verifier.encode()).digest())
         state = _b64u(secrets.token_bytes(12))
@@ -339,7 +345,7 @@ class Auth:
         with self.lock:
             self._store(_form_post(self.cfg.authority + "/token", {
                 "client_id": cid, "grant_type": "authorization_code", "code": r["code"],
-                "redirect_uri": redirect, "code_verifier": verifier, "scope": SCOPES}))
+                "redirect_uri": redirect, "code_verifier": verifier, "scope": SCOPES}), cid)
 
     def access_token(self):
         with self.lock:

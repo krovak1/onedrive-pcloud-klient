@@ -1,5 +1,9 @@
 # Změny
 
+## 4.1.5 (2026-12-03)
+
+- OneDrive: vlastní registrace aplikace OneDrive Klient v Microsoft Entra místo cizího ID. Přihlášení běží v systémovém prohlížeči (OAuth + PKCE, přesměrování na `http://localhost`), bez vestavěného okna. Už přihlášení uživatelé zůstanou přihlášení: token si pamatuje ID, se kterým vznikl.
+
 ## 4.1.4 (2026-12-02)
 
 - pCloud: OAuth token se posílá v parametru `access_token` (ne `auth`); dřív ho pCloud odmítl hláškou „Log in failed.“ i po úspěšném povolení v prohlížeči.

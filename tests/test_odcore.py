@@ -80,11 +80,13 @@ def test(fn):
 @test
 def t_login_pkce_and_refresh():
     cfg, auth, _ = env("auth", logged=False)
+    cfg["client_id"] = ""                       # výchozí vlastní ID aplikace
 
     def browser(url):
+        assert odcore.DEFAULT_CLIENT_ID in url
         threading.Thread(target=lambda: urllib.request.urlopen(url, timeout=10).read(), daemon=True).start()
     auth.login(browser, timeout=15)
-    assert auth.logged_in()
+    assert auth.logged_in() and auth.tok["client_id"] == odcore.DEFAULT_CLIENT_ID
     if sys.platform != "win32":
         assert oct(os.stat(auth.file).st_mode & 0o777) == "0o600", "tokeny musí mít práva 600"
     assert auth.access_token() == "AT0" or auth.tok["access_token"]
@@ -95,11 +97,19 @@ def t_login_pkce_and_refresh():
 
 
 @test
+def t_legacy_token_keeps_old_client_id():
+    cfg, auth, _ = env("legacy", logged=False)
+    cfg["client_id"] = ""
+    auth.tok = {"access_token": "x", "refresh_token": "rt", "expires_at": 0}      # token z verze ≤ 4.1.4 bez client_id
+    assert auth._cid() == odcore.LEGACY_CLIENT_ID
+
+
+@test
 def t_native_login_embedded_flow():
     cfg, auth, _ = env("native", logged=False)
     cfg["client_id"] = ""                       # výchozí ID aplikace, bez vlastní registrace
     flow = auth.begin_native()
-    assert "d50ca740" in flow["url"] and "nativeclient" in urllib.parse.unquote(flow["url"])
+    assert odcore.DEFAULT_CLIENT_ID in flow["url"] and "nativeclient" in urllib.parse.unquote(flow["url"])
 
     class NoFollow(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *a, **k):

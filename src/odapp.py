@@ -469,20 +469,13 @@ class Ctl(QObject):
                 self.auth_changed.emit()
                 self.worker.wake()
             cb(ok, msg)
-        if cid:       # vlastní registrace: systémový prohlížeč + lokální přijímač kódu
+        if cid:
             self.cfg["client_id"] = cid
-            self.login_thread = P.LoginThread(self.auth)
-            self.login_thread.url.connect(lambda u: QDesktopServices.openUrl(QUrl(u)))
-            self.login_thread.result.connect(finished)
-            self.login_thread.start()
-            return
-        self.cfg["client_id"] = ""
-        if not P.HAVE_WEB:
-            cb(False, "Chybí vestavěný prohlížeč. Nainstaluj balíček python3-pyqt6-webengine "
-                      "(Fedora) nebo python3-pyqt6.qtwebengine (Debian/Ubuntu) a spusť aplikaci znovu.")
-            return
-        ok = P.LoginDialog(self.auth, parent).exec()
-        finished(bool(ok), "" if ok else "Přihlášení bylo zrušeno.")
+        # výchozí i vlastní ID: systémový prohlížeč + lokální přijímač kódu (http://localhost)
+        self.login_thread = P.LoginThread(self.auth)
+        self.login_thread.url.connect(lambda u: QDesktopServices.openUrl(QUrl(u)))
+        self.login_thread.result.connect(finished)
+        self.login_thread.start()
 
 
 def sock_name():
