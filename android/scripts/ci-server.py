@@ -301,7 +301,7 @@ class H(http.server.BaseHTTPRequestHandler):
             r = re.match(r"c(\d+)x(\d+)(_crop)?", q["select"])
             if "w" not in x: return self.out({"value": []})
             return self.out({"value": [{"id": "0", q["select"]: {"url": f"{self.base}/tb/{x['id']}/{r[1]}/{r[2]}/{1 if r[3] else 0}"}}]})
-        if rest == "/createLink": x["shared"] = True; LINKS[x["id"]] = f"https://1drv.ms/u/{x['id']}"; return self.out({"link": {"webUrl": LINKS[x["id"]]}}, 201)
+        if rest == "/createLink": x["shared"] = True; VER[0] += 1; x["ver"] = VER[0]; LINKS[x["id"]] = f"https://1drv.ms/u/{x['id']}"; return self.out({"link": {"webUrl": LINKS[x["id"]]}}, 201)
         if rest == "/permissions": return self.out({"value": [{"id": "vlastnik", "roles": ["owner"]}, {"id": "odkaz", "roles": ["read"], "link": {}}]})
         if rest.startswith("/permissions/"): x.pop("shared", 0); VER[0] += 1; x["ver"] = VER[0]; return self.out(code=204)
         if rest == "/versions": return self.out({"value": [{"id": "ted", "size": len(x["data"]), "lastModifiedDateTime": iso(x["when"])}] + [{"id": f"v{k}", "size": len(d), "lastModifiedDateTime": iso(t)} for k, (d, t) in enumerate(REV[x["id"]])]})

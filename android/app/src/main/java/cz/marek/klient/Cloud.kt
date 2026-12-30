@@ -42,7 +42,7 @@ typealias Progress = (Long) -> Unit
 abstract class Cloud(val id: String, val title: String) {
     protected var acc: JSONObject
         get() = fake ?: runCatching { JSONObject(App.prefs.secret("ucet_$id")) }.getOrDefault(JSONObject())
-        set(v) { App.prefs.secret("ucet_$id", v.toString()) }
+        set(v) { if (fake != null) { fake = v; runCatching { App.prefs.secret("ucet_$id", v.toString()) } } else App.prefs.secret("ucet_$id", v.toString()) }
     fun logged() = acc.length() > 0
     open fun logout() { fake = null; App.prefs.secret("ucet_$id", null) }
     /** Jen ladicí sestavení: účet pro zkoušku proti náhradnímu serveru. */
