@@ -35,35 +35,70 @@ fun HomeTab(act: MainActivity) {
     val stars = live { Db.starred() }.orEmpty()
     val off = live { Db.offlineItems() }.orEmpty()
     val m = marks()
+    val lay = homeLayout(App.prefs.live { str("domu") })
     Pull {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp)) {
-            item("misto") { StorageCard() }
-            item("zaloha") { BackupCard(act) }
-            item("akce") {
-                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val l = listOf<Triple<ImageVector, String, () -> Unit>>(Triple(Icons.Default.Upload, "Nahrát") { act.pickFiles(Cloud.now.root) }, Triple(Icons.Default.PhotoCamera, "Vyfotit") { act.takePhoto(Cloud.now.root) }, Triple(Icons.Default.DocumentScanner, "Skenovat") { act.scanDocument(Cloud.now.root) },
-                        Triple(Icons.Default.OfflinePin, "Offline") { Nav.page = "offline" }, Triple(Icons.Default.Delete, "Koš") { Nav.page = "kos" }, Triple(Icons.Default.CleaningServices, "Uvolnit místo") { Nav.page = "misto" })
-                    items(l) { (i, t, f) -> AssistChip(f, { Text(t) }, leadingIcon = { Icon(i, null, Modifier.size(18.dp), tint = Accent) }) }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item("brzdi") { NeedsCard() }
+            for ((k, on) in lay) if (on) when (k) {
+                "misto" -> item("misto") { StorageCard() }
+                "zaloha" -> item("zaloha") { BackupCard(act) }
+                "akce" -> item("akce") {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val l = listOf<Triple<ImageVector, String, () -> Unit>>(Triple(Icons.Default.Upload, "Nahrát") { act.pickFiles(Cloud.now.root) }, Triple(Icons.Default.PhotoCamera, "Vyfotit") { act.takePhoto(Cloud.now.root) }, Triple(Icons.Default.DocumentScanner, "Skenovat") { act.scanDocument(Cloud.now.root) },
+                            Triple(Icons.Default.OfflinePin, "Offline") { Nav.page = "offline" }, Triple(Icons.Default.Delete, "Koš") { Nav.page = "kos" }, Triple(Icons.Default.CleaningServices, "Uvolnit místo") { Nav.page = "misto" })
+                        items(l) { (i, t, f) -> AssistChip(f, { Text(t) }, leadingIcon = { Icon(i, null, Modifier.size(18.dp), tint = Accent) }) }
+                    }
                 }
+                "vzpominky" -> if (mem.isNotEmpty()) { item("vh") { Head("V tento den", Icons.Default.AutoAwesome, kindBrush(Core.VIDEO)) { Nav.go("photos"); Nav.photos = "vzpominky" } }; item("vz") { MemoryCard(Core.years(mem[0].first), Core.date(mem[0].second[0].taken), mem[0].second) } }
+                "fotky" -> if (photos.isNotEmpty()) {
+                    item("fh") { Head("Poslední fotky", Icons.Default.PhotoLibrary, kindBrush(Core.PHOTO)) { Nav.go("photos") } }
+                    item("ff") { LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(photos, { it.id }) { Box(Modifier.combinedClickable(onClickLabel = it.name) { openItem(it, photos) }) { Thumb(it, Modifier.size(116.dp), 12.dp, 360, .3f) } } } }
+                }
+                "hvezdy" -> if (stars.isNotEmpty()) { item("oh") { Head("Oblíbené", Icons.Default.Star, Brush.linearGradient(listOf(Color(0xFFF5B301), Color(0xFFC77F00)))) { Nav.page = "hvezdy" } }; items(stars.take(5), { "o" + it.id }) { ItemCard(it, "row", m, stars, "", Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) } }
+                "nedavne" -> {
+                    item("nh") { Head("Nedávné soubory", Icons.Default.Schedule, kindBrush(Core.DOC)) }
+                    items(recent.orEmpty().take(12), { "n" + it.id }) { ItemCard(it, "row", m, recent.orEmpty(), "", Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) }
+                    if (recent != null && recent.isEmpty()) item("np") { Center(if (Sync.ready) "Zatím tu nic není." else "Načítám seznam souborů z cloudu. U velkého cloudu to napoprvé trvá pár minut.") }
+                }
+                "offline" -> if (off.isNotEmpty()) { item("fo") { Head("Offline v telefonu", Icons.Default.OfflinePin, kindBrush(Core.SHEET)) { Nav.page = "offline" } }; items(off.take(4), { "f" + it.id }) { ItemCard(it, "row", m, off, "", Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) } }
             }
-            if (mem.isNotEmpty()) { item("vh") { Head("V tento den", Icons.Default.AutoAwesome, kindBrush(Core.VIDEO)) { Nav.go("photos"); Nav.photos = "vzpominky" } }; item("vz") { MemoryCard(Core.years(mem[0].first), Core.date(mem[0].second[0].taken), mem[0].second) } }
-            if (photos.isNotEmpty()) {
-                item("fh") { Head("Poslední fotky", Icons.Default.PhotoLibrary, kindBrush(Core.PHOTO)) { Nav.go("photos") } }
-                item("ff") { LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(photos, { it.id }) { Box(Modifier.combinedClickable(onClickLabel = it.name) { openItem(it, photos) }) { Thumb(it, Modifier.size(116.dp), 12.dp, 360, .3f) } } } }
-            }
-            if (stars.isNotEmpty()) { item("oh") { Head("Oblíbené", Icons.Default.Star, Brush.linearGradient(listOf(Color(0xFFF5B301), Color(0xFFC77F00)))) { Nav.page = "hvezdy" } }; items(stars.take(5), { "o" + it.id }) { ItemCard(it, "row", m, stars, "", Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) } }
-            item("nh") { Head("Nedávné soubory", Icons.Default.Schedule, kindBrush(Core.DOC)) }
-            items(recent.orEmpty().take(12), { "n" + it.id }) { ItemCard(it, "row", m, recent.orEmpty(), "", Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) }
-            if (recent != null && recent.isEmpty()) item("np") { Center(if (Sync.ready) "Zatím tu nic není." else "Načítám seznam souborů z cloudu. U velkého cloudu to napoprvé trvá pár minut.") }
-            if (off.isNotEmpty()) { item("fo") { Head("Offline v telefonu", Icons.Default.OfflinePin, kindBrush(Core.SHEET)) { Nav.page = "offline" } }; items(off.take(4), { "f" + it.id }) { ItemCard(it, "row", m, off, "", Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) } }
+            item("upravit") { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { OutlinedButton(onClick = { Ui.dialog = { HomeEdit() } }) { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)); Text("Upravit Domů", Modifier.padding(start = 8.dp)) } } }
         }
     }
+}
+
+/** Části Domů: pořadí a co se ukazuje. Co v uloženém pořadí chybí (nová verze aplikace), přidá se na konec. */
+val HOME = listOf("misto" to "Místo v cloudu", "zaloha" to "Automatické nahrávání", "akce" to "Rychlé akce", "vzpominky" to "V tento den", "fotky" to "Poslední fotky", "hvezdy" to "Oblíbené", "nedavne" to "Nedávné soubory", "offline" to "Offline v telefonu")
+fun homeLayout(s: String): List<Pair<String, Boolean>> {
+    val known = HOME.map { it.first }
+    val l = s.split(',').map { it.removePrefix("-") to !it.startsWith("-") }.filter { it.first in known }.distinctBy { it.first }
+    return l + known.filter { k -> l.none { it.first == k } }.map { it to true }
+}
+
+@Composable
+fun HomeEdit() {
+    var lay by remember { mutableStateOf(homeLayout(App.prefs.str("domu"))) }
+    fun move(i: Int, d: Int) { val j = i + d; if (j in lay.indices) lay = lay.toMutableList().also { val x = it[i]; it[i] = it[j]; it[j] = x } }
+    AlertDialog(onDismissRequest = { Ui.dialog = null }, title = { Text("Upravit Domů") }, text = {
+        LazyColumn(Modifier.heightIn(max = 460.dp)) {
+            itemsIndexed(lay, { _, s -> s.first }) { i, s ->
+                val name = HOME.first { it.first == s.first }.second
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(s.second, { c -> lay = lay.map { if (it.first == s.first) it.first to c else it } })
+                    Text(name, Modifier.weight(1f), fontSize = 14.sp)
+                    IconButton(onClick = { move(i, -1) }, Modifier.size(36.dp), enabled = i > 0) { Icon(Icons.Default.KeyboardArrowUp, "Nahoru: $name") }
+                    IconButton(onClick = { move(i, 1) }, Modifier.size(36.dp), enabled = i < lay.size - 1) { Icon(Icons.Default.KeyboardArrowDown, "Dolů: $name") }
+                }
+            }
+            item { TextButton(onClick = { lay = homeLayout("") }) { Text("Výchozí") } }
+        }
+    }, confirmButton = { Button(onClick = { App.prefs.put("domu", lay.joinToString(",") { (if (it.second) "" else "-") + it.first }); Ui.dialog = null }) { Text("Uložit") } }, dismissButton = { TextButton(onClick = { Ui.dialog = null }) { Text("Zrušit") } })
 }
 
 @Composable
 private fun StorageCard() {
     val q = Sync.quota
-    Card(Modifier.padding(horizontal = 14.dp), { Nav.page = "uloziste" }) {
+    Card(Modifier.padding(horizontal = 14.dp).padding(top = 10.dp), { Nav.page = "uloziste" }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(accentBrush()), contentAlignment = Alignment.Center) { Icon(Icons.Default.Cloud, null, tint = Color.White) }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -78,7 +113,7 @@ private fun StorageCard() {
 }
 
 /** Zapne zálohu: postupně se zeptá na fotky, oznámení a běh na pozadí. */
-fun backupOn(act: MainActivity) = act.withMedia { App.prefs.put("zaloha", true); act.askNotes(); act.askBattery(); App.run { Backup.plan(); Backup.now(true) }; Msg.show("Automatické nahrávání je zapnuté.") }
+fun backupOn(act: MainActivity) = act.withMedia { App.prefs.put("zaloha", true); act.askNext(); App.run { Backup.plan(); Backup.now(true) }; Msg.show("Automatické nahrávání je zapnuté.") }
 
 @Composable
 private fun BackupCard(act: MainActivity) {
@@ -104,7 +139,7 @@ object Free { var reload by mutableIntStateOf(0) }
 @Composable
 fun PageScreen(page: String, act: MainActivity) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        when (page) { "kos" -> TrashPage(); "offline" -> ListPage("Offline v telefonu") { Db.offlineItems() }; "hvezdy" -> ListPage("Oblíbené") { Db.starred() }; "misto" -> FreePage(act); "uloziste" -> StoragePage(); "galerie" -> GalleryPage(); else -> if (page.startsWith("pravidlo:")) RulePage(page.drop(9), act) }
+        when (page) { "kos" -> TrashPage(); "offline" -> ListPage("Offline v telefonu") { Db.offlineItems() }; "hvezdy" -> ListPage("Oblíbené") { Db.starred() }; "misto" -> FreePage(act); "uloziste" -> StoragePage(); "galerie" -> GalleryPage(); "povoleni" -> NeedsPage(act); else -> if (page.startsWith("pravidlo:")) RulePage(page.drop(9), act) }
     }
 }
 
@@ -254,9 +289,10 @@ fun SettingsScreen(act: MainActivity) = Surface(Modifier.fillMaxSize(), color = 
             Sect("Přenosy") {
                 Toggle("Nahrávat a stahovat jen přes Wi-Fi", "prenosy_wifi", false) { App.run { Jobs.start() } }
                 Toggle("Offline soubory jen přes Wi-Fi", "offline_wifi", false)
-                Row(verticalAlignment = Alignment.CenterVertically) { Text(if (Jobs.free()) "Běh na pozadí není omezený" else "Android může práci na pozadí omezovat", Modifier.weight(1f), fontSize = 14.sp); if (!Jobs.free()) OutlinedButton(onClick = { act.askBattery() }) { Text("Povolit") } }
+                val bad = remember(Free.reload) { Needs.all().count { it.ok != true } }
+                Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Povolení a běh na pozadí", fontSize = 14.sp); Note(if (bad == 0) "Všechno je v pořádku" else "Zbývá vyřešit: $bad") }; OutlinedButton(onClick = { Nav.settings = false; Nav.page = "povoleni" }) { Text(if (bad == 0) "Ukázat" else "Vyřešit") } }
             }
-            Sect("Vzhled") { Chips(listOf("system" to "Podle telefonu") + PALETTES.map { it.key to it.label }, App.prefs.live { str("motiv", "dark") }) { App.prefs.put("motiv", it) } }
+            Sect("Vzhled") { Chips(listOf("system" to "Podle telefonu") + PALETTES.map { it.key to it.label }, App.prefs.live { str("motiv", "dark") }) { App.prefs.put("motiv", it) }; OutlinedButton(onClick = { Ui.dialog = { HomeEdit() } }) { Text("Upravit Domů") } }
             Sect("Fotky") {
                 Toggle("Upozornit na vzpomínky", "vzpominky", true, "Jednou denně, když máte z tohoto dne fotky z minulých let") { if (it) act.askNotes() }
                 Row(verticalAlignment = Alignment.CenterVertically) { Text(if (App.prefs.live { bool("galerie_jen", false) }) "Galerie ukazuje jen vybrané složky" else "Galerie ukazuje všechny složky" + if (App.prefs.live { set("skryte") }.isEmpty()) "" else " kromě skrytých", Modifier.weight(1f), fontSize = 14.sp); OutlinedButton(onClick = { Nav.settings = false; Nav.page = "galerie" }) { Text("Vybrat složky") } }

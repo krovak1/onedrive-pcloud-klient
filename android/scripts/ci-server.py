@@ -204,6 +204,9 @@ class H(http.server.BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0); body = self.rfile.read(n) if n else b""
         with LOCK:
             if path == "/stav": return self.out({"soubory": {path_of(i): len(x["data"]) for i, x in T.items() if not x["dir"]}, "slozky": [path_of(i) for i, x in T.items() if x["dir"]]})
+            if path == "/znovu":
+                for x in (T, GONE, OLD, LINKS, ALBUMS, SESS, REV, THUMBS): x.clear()
+                seed(); return self.out({})
             if path == "/pridej": c = q["cesta"].rpartition("/"); add(mk(c[0]), c[2], b"nove", None); return self.out({})
             m = re.match(r"/blob/(\d+)$", path)
             if m:

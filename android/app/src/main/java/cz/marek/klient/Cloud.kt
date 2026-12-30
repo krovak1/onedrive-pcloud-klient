@@ -47,7 +47,7 @@ abstract class Cloud(val id: String, val title: String) {
     open fun logout() { fake = null; App.prefs.secret("ucet_$id", null) }
     /** Jen ladicí sestavení: účet pro zkoušku proti náhradnímu serveru. */
     private var fake: JSONObject? = null
-    fun inject(json: String) { if (BuildConfig.DEBUG) { fake = JSONObject(json); runCatching { acc = JSONObject(json) } } }
+    fun inject(json: String) { if (BuildConfig.ZKOUSKA) { fake = JSONObject(json); runCatching { acc = JSONObject(json) } } }
 
     abstract val root: String
     abstract val web: String
@@ -108,7 +108,7 @@ abstract class Cloud(val id: String, val title: String) {
 
     // ---------------------------------------------------------------- společné
     /** Jen ladicí sestavení: zkouška proti náhradnímu serveru. */
-    protected val test: String get() = if (BuildConfig.DEBUG) App.prefs.str("test") else ""
+    protected val test: String get() = if (BuildConfig.ZKOUSKA) App.prefs.str("test") else ""
 
     companion object {
         val now: Cloud by lazy { if (BuildConfig.CLOUD == "pc") PCloud else OneDrive }

@@ -53,6 +53,10 @@ class CoreTest {
         assertFalse(r.copy(skip = "*.jpg").wants("a.jpg", 5, 9)); assertFalse(r.copy(maxMb = 1).wants("a.jpg", 1_048_577, 9)); assertFalse(r.copy(since = 10).wants("a.jpg", 5, 9))
         assertTrue(r.copy(kinds = emptySet()).wants("cokoli", 5, 9))
     }
+    @Test fun domu() {
+        assertEquals(HOME.map { it.first to true }, homeLayout(""))
+        val l = homeLayout("nedavne,-misto,neznámé,misto"); assertEquals(listOf("nedavne" to true, "misto" to false), l.take(2)); assertEquals(HOME.size, l.size)
+    }
     @Test fun galerie() {
         // k ─ a ─ b,  k ─ c
         val p = mapOf("a" to "k", "b" to "a", "c" to "k")

@@ -1,13 +1,10 @@
-# Testy, APK obou aplikací a zkouška v emulátoru při každé změně ve složce android. Nic nevydává, od toho je android-vydani.yml.
+# Testy, APK obou aplikací a zkouška v emulátoru při každé změně ve složce android. Nic nevydává, od toho je android/vse.sh.
 name: Android
 on:
   push:
     branches: [main, android]
     paths: ["android/**", ".github/workflows/android.yml"]
-  workflow_call:
-    outputs:
-      own: { description: "true = podepsáno vlastním klíčem", value: "${{ jobs.apk.outputs.own }}" }
-      ver: { description: "verze", value: "${{ jobs.apk.outputs.ver }}" }
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

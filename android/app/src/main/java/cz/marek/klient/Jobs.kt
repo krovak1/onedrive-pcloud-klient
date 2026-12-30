@@ -140,6 +140,10 @@ class Refresh(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
         if (!Cloud.now.logged()) return@withContext Result.success()
         try { Sync.run() } catch (e: CloudError) { if (e.code == 401) Jobs.show(5, Jobs.note("potize", "Přihlaste se znovu", "Přihlášení k ${Cloud.now.title} vypršelo, zálohování stojí.", "home")) } catch (_: Exception) { }
         memories()
+        // oprávnění mohl mezitím vzít systém: říct to dřív, než si toho někdo všimne podle chybějících fotek
+        val lost = Needs.missing().filter { it.id in setOf("fotky", "soubory") }
+        val day = "${LocalDate.now()}"
+        if (lost.isNotEmpty() && App.prefs.str("chybi_den") != day) { App.prefs.put("chybi_den", day); Jobs.show(6, Jobs.note("potize", "Automatické nahrávání stojí", "Chybí: " + lost.joinToString(", ") { it.title.replaceFirstChar { c -> c.lowercase() } }, "povoleni")) }
         Backup.plan()
         Result.success()
     }

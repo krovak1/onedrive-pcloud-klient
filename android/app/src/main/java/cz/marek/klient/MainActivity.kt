@@ -54,7 +54,7 @@ object Nav {
     var incoming by mutableStateOf<List<Uri>>(emptyList())
 
     val folder: String get() = path.lastOrNull()?.id ?: Cloud.now.root
-    fun go(t: String) { settings = false; page = ""; show = null; search = false; query = ""; picked.clear(); if (tab == t && t == "files") path.clear(); if (tab == t && t == "photos") { photos = "vse"; album = null }; tab = t }
+    fun go(t: String) { Ui.close(); settings = false; page = ""; show = null; search = false; query = ""; picked.clear(); if (tab == t && t == "files") path.clear(); if (tab == t && t == "photos") { photos = "vse"; album = null }; tab = t }
     fun open(i: Item) { picked.clear(); if (tab == "files" && page.isEmpty() && query.isEmpty() && (i.parent == folder || '|' in i.id)) path.add(i) else { val p = Db.path(i.id).ifEmpty { listOf(i) }; go("files"); path.clear(); path.addAll(p) } }
     /** Otevře složku, ve které položka leží. */
     fun reveal(i: Item) { val p = Db.path(i.parent); show = null; page = ""; settings = false; search = false; query = ""; picked.clear(); tab = "files"; path.clear(); path.addAll(p) }
@@ -95,7 +95,8 @@ class MainActivity : ComponentActivity() {
     }
     private var granted: () -> Unit = {}
     private val media = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (Backup.allowed()) granted() else Msg.show(if (Backup.partial()) "Pro zálohu povolte přístup ke všem fotkám." else "Bez přístupu k fotkám záloha nejde zapnout.") }
-    private val notes = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private var after: () -> Unit = {}
+    private val notes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { Free.reload++; after(); after = {} }
     private var removed: List<Media> = emptyList()
     private val erase = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r -> if (r.resultCode == RESULT_OK) freed(removed) }
     private val key = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == RESULT_OK) { Nav.locked = false; left = System.currentTimeMillis() } }
@@ -119,7 +120,9 @@ class MainActivity : ComponentActivity() {
         else withMedia { Free.reload++ }
     }
     override fun onResume() { super.onResume(); Free.reload++ }
-    fun askNotes() { if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) notes.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+    /** Po zapnutí nahrávání postupně, jedno okno po druhém: oznámení, pak běh na pozadí. Zbytek ukáže karta na Domů. */
+    fun askNext() { if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) { after = { askBattery() }; askNotes() } else askBattery() }
+    fun askNotes() { App.prefs.put("oznameni_ptano", true); if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) notes.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
     fun askBattery() { if (!Jobs.free()) runCatching { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) } }
 
     /** Smazání fotek z telefonu: od Androidu 11 ho potvrzuje systém. */
@@ -154,7 +157,7 @@ class MainActivity : ComponentActivity() {
 
     private fun open(i: Intent?) {
         if (i == null) return
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.ZKOUSKA) {
             i.getStringExtra("test")?.let { App.prefs.put("test", it) }
             i.getStringExtra("ucet")?.let { t -> Cloud.now.inject(if (Cloud.now.id == "pc") """{"token":"$t","host":"x"}""" else """{"refresh":"$t"}""") }
         }
@@ -173,7 +176,7 @@ class MainActivity : ComponentActivity() {
             "vyfotit" -> window.decorView.post { takePhoto(Cloud.now.root) }
             "skenovat" -> window.decorView.post { scanDocument(Cloud.now.root) }
             "set" -> Nav.settings = true
-            "kos", "offline", "misto", "uloziste", "galerie" -> { Nav.go("home"); Nav.page = k }
+            "kos", "offline", "misto", "uloziste", "galerie", "povoleni" -> { Nav.go("home"); Nav.page = k }
             else -> if (k in Nav.TABS.map { it.first }) Nav.go(k)
         }
     }

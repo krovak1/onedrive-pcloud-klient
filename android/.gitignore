@@ -10,3 +10,6 @@ local.properties
 shots/
 heslo.txt
 klic/
+tel/
+/*.apk
+server.log

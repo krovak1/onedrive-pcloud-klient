@@ -10,6 +10,7 @@ android {
 
     defaultConfig {
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
@@ -43,7 +44,13 @@ android {
         }
     }
     buildTypes {
+        // Zkušební sestavení umí pracovat s náhradním cloudem; vydání nikdy. Bez ladicího režimu je v emulátoru několikrát rychlejší.
+        debug {
+            isDebuggable = findProperty("ladit") != null
+            buildConfigField("boolean", "ZKOUSKA", "true")
+        }
         release {
+            buildConfigField("boolean", "ZKOUSKA", "false")
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName(if (ks.isNotEmpty()) "vlastni" else "debug")
         }
@@ -64,6 +71,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // stejné testy klientů na počítači (Robolectric) i v emulátoru
+    for (t in listOf("test", "androidTest")) sourceSets.getByName(t).java.srcDir("src/sdilene/java")
     testOptions { unitTests { isIncludeAndroidResources = true } }
     packaging { resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES") } }
     lint {
@@ -80,7 +89,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
 
     implementation("io.coil-kt:coil-compose:2.7.0")          // náhledy
     implementation("io.coil-kt:coil-video:2.7.0")            // náhledy videí v telefonu
@@ -93,4 +102,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

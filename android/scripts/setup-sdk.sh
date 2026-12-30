@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stáhne Android SDK (cmdline-tools, platform-tools, platforma 35, build-tools) do ~/Android/Sdk
+# Stáhne Android SDK (cmdline-tools, platform-tools, platforma 36, build-tools) do ~/Android/Sdk
 set -e
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 TOOLS_ZIP="commandlinetools-linux-11076708_latest.zip"
@@ -16,5 +16,5 @@ fi
 SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
 echo "→ Licence a balíčky SDK (cca 1 GB)…"
 yes | "$SM" --sdk_root="$SDK" --licenses >/dev/null || true
-"$SM" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+"$SM" --sdk_root="$SDK" "platform-tools" "platforms;android-36" "build-tools;35.0.0"
 echo "✓ Android SDK: $SDK"

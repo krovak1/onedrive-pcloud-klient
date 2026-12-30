@@ -1,6 +1,8 @@
 package cz.marek.klient
 
+import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.ServerSocket
 import java.net.URL
@@ -10,28 +12,32 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-/** Skutečný klient proti náhradnímu serveru (scripts/ci-server.py), v každé variantě aplikace její cloud. */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+/** Skutečný klient proti náhradnímu serveru (scripts/ci-server.py), v každé variantě aplikace její cloud. Běží na počítači i v emulátoru; tam server čeká na portu 8099. */
+@RunWith(AndroidJUnit4::class)
 class CloudTest {
-    private val port = ServerSocket(0).use { it.localPort }
-    private lateinit var srv: Process
+    private val pc = Build.FINGERPRINT.contains("robolectric")
+    private val port = if (pc) ServerSocket(0).use { it.localPort } else 8099
+    private val base = if (pc) "http://127.0.0.1:$port" else "http://10.0.2.2:$port"
+    private var srv: Process? = null
     private val c get() = Cloud.now
-    private fun state() = JSONObject(URL("http://127.0.0.1:$port/stav").readText()).getJSONObject("soubory")
+    private fun state() = JSONObject(URL("$base/stav").readText()).getJSONObject("soubory")
     private fun find(path: String): Item { var id = c.root; var i: Item? = null; for (p in path.split('/')) { i = Db.children(id).firstOrNull { it.name == p } ?: throw AssertionError("chybí $path v ${Db.children(id).map { it.name }}"); id = i.id }; return i!! }
 
     @Before fun start() {
         ApplicationProvider.getApplicationContext<App>()
-        srv = ProcessBuilder("python3", File("../scripts/ci-server.py").canonicalPath, "$port").redirectErrorStream(true).redirectOutput(File("build/server-${BuildConfig.CLOUD}.log")).start()
+        if (pc) srv = ProcessBuilder("python3", File("../scripts/ci-server.py").canonicalPath, "$port").redirectErrorStream(true).redirectOutput(File("build/server-${BuildConfig.CLOUD}.log")).start()
         for (n in 0..150) { if (runCatching { state() }.isSuccess) break; Thread.sleep(200) }
-        App.prefs.put("test", "http://127.0.0.1:$port")
+        URL("$base/znovu").readText()
+        for (k in listOf("znacka", "rozdelane", "koren", "pravidla")) App.prefs.put(k, "")
+        for (k in listOf("ukazane", "skryte")) App.prefs.put(k, emptySet())
+        App.prefs.put("galerie_jen", false); App.prefs.put("zaloha", false)
+        Db.clear(); Files.clear(); Backup.forgetDirs()
+        App.prefs.put("test", base)
         c.inject("""{"token":"T","refresh":"R","host":"x"}""")
         Sync.run()
     }
-    @After fun stop() { srv.destroy(); Db.close() }
+    @After fun stop() { if (pc) { srv?.destroy(); Db.close() } }
 
     @Test fun indexAZmeny() {
         assertEquals(state().length(), Db.media().size + Db.search("", Core.PDF).size + Db.search("", Core.DOC).size + Db.search("", Core.SHEET).size + Db.search("", Core.TEXT).size + Db.search("", Core.ZIP).size + Db.search("", Core.AUDIO).size)
@@ -39,7 +45,7 @@ class CloudTest {
         assertTrue(Gallery.load().none { it.name == "cover.jpg" })
         assertEquals(listOf(1, 3, 6), Gallery.memories(Gallery.load(), java.time.LocalDate.now()).map { it.first })
         assertEquals(1, Db.search("smlouva").size); assertEquals(1, Db.search("POZNAMKY").size); assertEquals(0, Db.search("100%").size)
-        URL("http://127.0.0.1:$port/pridej?cesta=/Dokumenty/z%20pocitace.txt").readText()
+        URL("$base/pridej?cesta=/Dokumenty/z%20pocitace.txt").readText()
         Sync.run(); find("Dokumenty/z pocitace.txt")
         // výpis složky ze serveru se shoduje s indexem
         for (p in listOf("Dokumenty", "Obrázky")) { val d = find(p); assertEquals(Db.children(d.id).toSet(), c.children(d.id).toSet()) }
@@ -128,7 +134,7 @@ class CloudTest {
         assertEquals(10, state().getInt("Zálohy/Telefon/Práce/2026/c.xlsx")); assertEquals(2, state().keys().asSequence().count { it.startsWith("Zálohy/Telefon") })
         // cizí soubor stejného jména se nepřepíše
         val n = state().length()
-        URL("http://127.0.0.1:$port/pridej?cesta=/Zálohy/Telefon/e.pdf").readText(); Sync.run()
+        URL("$base/pridej?cesta=/Zálohy/Telefon/e.pdf").readText(); Sync.run()
         File(root, "e.pdf").writeText("moje"); assertEquals(1, send()); assertEquals(n + 2, state().length()); assertEquals(4, state().getInt("Zálohy/Telefon/e.pdf"))
         // fotka, která v cloudu už je jinde, se podruhé nenahraje
         val i = find("Obrázky/Dovolená Šumava/Šumava 1.jpg"); val f = File(root, i.name); Net.download({ c.url(i.id) }, f, i.size) {}

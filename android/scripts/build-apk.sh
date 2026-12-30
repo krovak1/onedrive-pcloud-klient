@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Sestaví APK NewsForge na Linuxu (Fedora / Ubuntu / Arch).
-#   scripts/build-apk.sh           → dist/NewsForge-<verze>-debug.apk
-#   scripts/build-apk.sh release   → dist/NewsForge-<verze>.apk (podepsáno debug klíčem)
+# Sestaví APK OneDrive Klient a pCloud Klient na Linuxu (Fedora / Ubuntu / Arch).
+#   scripts/build-apk.sh           → dist/*-debug.apk
+#   scripts/build-apk.sh release   → dist/*.apk (podepsáno ladicím klíčem, k vydání slouží vse.sh)
 # Potřeba: curl, unzip. JDK 21 a Android SDK si skript případně stáhne sám.
 set -e
 cd "$(dirname "$0")/.."
@@ -32,26 +32,19 @@ echo "→ Java: $(java -version 2>&1 | head -1)"
 
 # --- Android SDK
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
-if [ ! -d "$SDK/platforms/android-35" ] || [ ! -d "$SDK/build-tools/35.0.0" ]; then
+if [ ! -d "$SDK/platforms/android-36" ] || [ ! -d "$SDK/build-tools/35.0.0" ]; then
     ANDROID_HOME="$SDK" bash scripts/setup-sdk.sh
 fi
 export ANDROID_HOME="$SDK"
 echo "sdk.dir=$SDK" > local.properties
 
-# --- sestavení
+# --- sestavení obou aplikací
 chmod +x gradlew
-if [ "$TYPE" = "release" ]; then
-    ./gradlew --no-daemon assembleRelease
-    SRC=app/build/outputs/apk/release/app-release.apk
-    OUT="dist/NewsForge-$VER.apk"
-else
-    ./gradlew --no-daemon assembleDebug
-    SRC=app/build/outputs/apk/debug/app-debug.apk
-    OUT="dist/NewsForge-$VER-debug.apk"
-fi
+[ "$TYPE" = "release" ] || TYPE=debug
+./gradlew --no-daemon "assemble${TYPE^}"
 mkdir -p dist
-cp "$SRC" "$OUT"
-echo
-echo "✓ Hotovo: $OUT"
-ls -la dist/
-echo "  Instalace přes USB ladění: adb install -r \"$OUT\"  (nebo zkopírujte APK do telefonu)"
+[ "$TYPE" = "release" ] && S="" || S="-debug"
+cp "app/build/outputs/apk/onedrive/$TYPE/app-onedrive-$TYPE.apk" "dist/OneDrive-Klient-$VER$S.apk"
+cp "app/build/outputs/apk/pcloud/$TYPE/app-pcloud-$TYPE.apk" "dist/pCloud-Klient-$VER$S.apk"
+echo; echo "✓ Hotovo:"; ls -la dist/
+echo "  Instalace přes USB ladění: adb install -r dist/OneDrive-Klient-$VER$S.apk"
