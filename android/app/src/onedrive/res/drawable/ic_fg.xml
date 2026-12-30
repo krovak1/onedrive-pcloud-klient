@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- stejný obláček jako ikona klienta pro počítač -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.128" android:scaleY="0.128" android:translateX="20.8" android:translateY="19.5">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M46.9,330.7a96,96 0 1,0 192,0a96,96 0 1,0 -192,0ZM138.6,218.7a122.7,122.7 0 1,0 245.4,0a122.7,122.7 0 1,0 -245.4,0ZM266.7,309.3a101.3,117.3 0 1,0 202.6,0a101.3,117.3 0 1,0 -202.6,0ZM128,256H384V426.7H128Z" />
+        <path android:strokeColor="#FF2F6FE4" android:strokeWidth="22" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M256,377.6V251.7M196.3,307.2L256,247.5L315.7,307.2" />
+    </group>
+</vector>

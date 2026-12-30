@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android" android:minWidth="110dp" android:minHeight="110dp" android:targetCellWidth="2" android:targetCellHeight="2" android:updatePeriodMillis="10800000" android:initialLayout="@layout/widget_vzpominka" android:previewLayout="@layout/widget_vzpominka" android:previewImage="@mipmap/ic_launcher" android:description="@string/w_vzpominka_popis" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen" />

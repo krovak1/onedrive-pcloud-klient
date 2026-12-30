@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_koren" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/w_podklad">
+    <TextView android:id="@+id/w_prazdno" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:padding="12dp" android:text="@string/w_prazdno" android:textColor="#FF8A94A3" android:textSize="13sp" />
+    <ImageView android:id="@+id/w_foto" android:layout_width="match_parent" android:layout_height="match_parent" android:contentDescription="@string/w_vzpominka" android:scaleType="centerCrop" />
+    <TextView android:id="@+id/w_text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|start" android:layout_margin="12dp" android:shadowColor="#CC000000" android:shadowRadius="6" android:textColor="#FFFFFFFF" android:textSize="17sp" android:textStyle="bold" />
+</FrameLayout>

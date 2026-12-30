@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/w_podklad" android:orientation="vertical" android:padding="10dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <LinearLayout android:id="@+id/w_nahrat" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <ImageView android:layout_width="42dp" android:layout_height="42dp" android:background="@drawable/w_tlacitko" android:contentDescription="@string/nahrat" android:padding="10dp" android:src="@drawable/w_i_nahrat" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="@string/nahrat" android:textColor="#FFE8EBF0" android:textSize="11sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_vyfotit" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <ImageView android:layout_width="42dp" android:layout_height="42dp" android:background="@drawable/w_tlacitko" android:contentDescription="@string/vyfotit" android:padding="10dp" android:src="@drawable/w_i_vyfotit" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="@string/vyfotit" android:textColor="#FFE8EBF0" android:textSize="11sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_skenovat" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <ImageView android:layout_width="42dp" android:layout_height="42dp" android:background="@drawable/w_tlacitko" android:contentDescription="@string/skenovat" android:padding="10dp" android:src="@drawable/w_i_skenovat" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="@string/skenovat" android:textColor="#FFE8EBF0" android:textSize="11sp" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/w_fotky" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <ImageView android:layout_width="42dp" android:layout_height="42dp" android:background="@drawable/w_tlacitko" android:contentDescription="@string/fotky" android:padding="10dp" android:src="@drawable/w_i_fotky" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:text="@string/fotky" android:textColor="#FFE8EBF0" android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <ProgressBar android:id="@+id/w_pruh" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="5dp" android:layout_marginTop="4dp" android:progressDrawable="@drawable/w_pruh" />
+    <TextView android:id="@+id/w_misto" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:maxLines="1" android:paddingTop="3dp" android:textColor="#FF8A94A3" android:textSize="11sp" />
+</LinearLayout>

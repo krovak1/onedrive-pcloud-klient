@@ -1,0 +1,12 @@
+.gradle/
+build/
+app/build/
+dist/
+local.properties
+.idea/
+*.iml
+*.keystore
+*.jks
+shots/
+heslo.txt
+klic/

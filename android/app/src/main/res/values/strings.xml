@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="w_vzpominka">Vzpomínka</string>
+    <string name="w_vzpominka_popis">Fotka z tohoto dne v minulých letech</string>
+    <string name="w_akce">Rychlé akce</string>
+    <string name="w_akce_popis">Nahrát, vyfotit, skenovat a volné místo</string>
+    <string name="nahrat">Nahrát</string>
+    <string name="vyfotit">Vyfotit</string>
+    <string name="skenovat">Skenovat</string>
+    <string name="fotky">Fotky</string>
+    <string name="w_prazdno">Tady se objeví vaše fotky</string>
+</resources>
