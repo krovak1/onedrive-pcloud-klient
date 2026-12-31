@@ -101,7 +101,7 @@ object Backup {
                     val size = c.getLong(4)
                     if (size <= 0) continue
                     val mod = c.getLong(6) * 1000
-                    val taken = c.getLong(5).takeIf { it > 0 } ?: Core.takenFromName(name).takeIf { it > 0 } ?: mod.takeIf { it > 0 } ?: (c.getLong(7) * 1000)
+                    val taken = Core.taken(name, c.getLong(5), mod.takeIf { it > 0 } ?: (c.getLong(7) * 1000))
                     out += Media(c.getLong(0), video, name, c.getString(2).orEmpty(), c.getString(3) ?: "Telefon", size, taken, mod)
                 }
             }

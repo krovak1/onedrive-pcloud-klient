@@ -23,6 +23,13 @@ class CoreTest {
         assertEquals(ms(2023, 12, 24, 18, 5, 9), Core.takenFromName("2023-12-24 18.05.09.jpg"))
         for (n in listOf("DSC_0042.jpg", "faktura 1234567890.jpg", "20261399.jpg", "IMG_20230230.jpg", "9920240115000099.jpg")) assertEquals(n, 0, Core.takenFromName(n))
     }
+    @Test fun datumPorizeni() {
+        val mod = ms(2026, 12, 31, 1); val exif = ms(2026, 5, 10, 9)
+        assertEquals(exif, Core.taken("IMG_20260101_101112.jpg", exif, mod))
+        assertEquals(ms(2026, 5, 10, 10, 11, 12), Core.taken("IMG_20260510_101112.jpg", mod, mod))
+        assertEquals(ms(2026, 5, 10, 10, 11, 12), Core.taken("IMG_20260510_101112.jpg", 0, mod))
+        assertEquals(mod, Core.taken("IMG-20261231-WA0001.jpg", mod, mod)); assertEquals(mod, Core.taken("DSC_1.jpg", 0, mod))
+    }
     @Test fun razeni() {
         val l = listOf("Obrázek 10.jpg", "obrázek 2.jpg", "Čáp.txt", "Alena.txt").map { Item(it, "", it, false) } + Item("z", "", "Žába", true)
         assertEquals(listOf("Žába", "Alena.txt", "Čáp.txt", "obrázek 2.jpg", "Obrázek 10.jpg"), Core.sort(l, "name").map { it.name })

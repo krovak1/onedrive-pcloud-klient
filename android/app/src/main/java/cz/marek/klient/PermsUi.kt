@@ -88,7 +88,7 @@ fun NeedsPage(act: MainActivity) {
                 }
                 if (n.ok != true) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                     if (n.ok == null) TextButton(onClick = { App.prefs.put("vyrobce_hotovo", true) }) { Text("Mám zapnuté") }
-                    Button(onClick = { n.fix(act) }) { Text(if (n.ok == null) "Otevřít nastavení" else "Povolit") }
+                    Button(onClick = { n.fix(act) }) { Text(if (n.ok == null || n.id == "uspani") "Otevřít nastavení" else "Povolit") }
                 }
             }
         }

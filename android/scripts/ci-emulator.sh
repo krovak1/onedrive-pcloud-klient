@@ -70,7 +70,7 @@ tap Dokumenty "" 4; shot 03-slozka; has 03-slozka "Smlouva.docx"; crash "složka
 for v in "Velké karty" Kompaktní Karty Řádky; do tap "Vzhled"; tap "$v"; shot "03-$(echo $v | tr -d ' ' | tr -cd A-Za-z)"; crash "vzhled $v"; done
 tap "Nabídka: Smlouva.docx"; shot 03-nabidka; has 03-nabidka "Sdílet odkazem"; crash "nabídka"
 tap "Sdílet odkazem"; tap "Vytvořit odkaz" "" 4; shot 03-odkaz; has 03-odkaz "https://"; tap "Hotovo"; crash "odkaz"
-tap "Nabídka: Smlouva.docx"; tap "Přejmenovat"; shot 03-prejmenovat; has 03-prejmenovat "Název"; back; back; crash "přejmenování"
+tap "Nabídka: Smlouva.docx"; tap "Přejmenovat"; shot 03-prejmenovat; has 03-prejmenovat "Název"; tap "Zrušit"; crash "přejmenování"
 hold "Poznámky.txt"; tap "Rozpočet domu.xlsx"; shot 03-vyber; has 03-vyber "Přesunout"; tap "Přesunout"; shot 03-kam; has 03-kam "Přesunout sem"; back; tap "Zavřít"; tap "Zrušit výběr"; crash "výběr"
 tap "Přidat"; shot 03-pridat; has 03-pridat "Skenovat dokument"; tap "Nová složka"; adb shell input text Zkouska; sleep 1; tap "Vytvořit" "" 4; shot 03-nova; has 03-nova "Zkouska"; crash "nová složka"
 tap "Poznámky.txt" "" 5; shot 03-text; has 03-text "dřevo"; crash "text"; back

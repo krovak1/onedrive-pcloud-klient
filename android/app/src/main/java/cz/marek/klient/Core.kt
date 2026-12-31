@@ -121,6 +121,13 @@ object Core {
         }.getOrDefault(0)
     }
 
+    /** Datum pořízení fotky v telefonu. Starší Android vydává za pořízení i pouhou změnu souboru (třeba po zkopírování); pak platí datum z názvu. */
+    fun taken(name: String, exif: Long, modified: Long): Long {
+        if (exif > 0 && kotlin.math.abs(exif - modified) > 2000) return exif
+        val n = takenFromName(name)
+        return if (n > 0 && (modified <= 0 || day(n) != day(modified))) n else if (exif > 0) exif else modified
+    }
+
     /** Přirozené řazení: Obrázek 2 před Obrázek 10, bez ohledu na diakritiku. */
     val byName = Comparator<String> { a, b -> natural(norm(a), norm(b)).let { if (it != 0) it else a.compareTo(b) } }
     private fun natural(a: String, b: String): Int {
