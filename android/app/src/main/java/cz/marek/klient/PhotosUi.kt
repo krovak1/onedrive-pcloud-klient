@@ -187,15 +187,23 @@ private fun AlbumPage(a: Album) {
 // ============================================================ prohlížeč
 @Composable
 fun ViewerScreen(s: Show, act: MainActivity) {
-    val single = s.items[s.index]
+    key(s) { ViewerContent(s, act) }
+}
+
+@Composable
+private fun ViewerContent(s: Show, act: MainActivity) {
+    val items = s.items
+    val single = items.getOrNull(s.index) ?: run {
+        LaunchedEffect(s) { if (Nav.show === s) Nav.show = null }
+        return
+    }
     if (single.kind == Core.PDF) return PdfScreen(single)
     if (single.kind == Core.TEXT) return TextScreen(single)
-    var items by remember(s) { mutableStateOf(s.items) }
     val pager = rememberPagerState(s.index) { items.size }
     var bars by remember { mutableStateOf(true) }
     var play by remember { mutableStateOf(s.album == "prezentace") }
     var zoomed by remember { mutableStateOf(false) }
-    if (items.isEmpty()) { LaunchedEffect(Unit) { Nav.show = null }; return }
+    SideEffect { s.currentPage = pager.currentPage }
     val i = items[pager.currentPage.coerceIn(0, items.size - 1)]
     LaunchedEffect(play, pager.currentPage) { if (play && i.kind == Core.PHOTO) { bars = false; delay(4000); if (items.size > 1) pager.animateScrollToPage((pager.currentPage + 1) % items.size) else play = false } }
     LaunchedEffect(pager.currentPage) { zoomed = false }
@@ -221,7 +229,7 @@ fun ViewerScreen(s: Show, act: MainActivity) {
                         B(Icons.Default.Link, "Odkaz") { Acts.share(i) }
                         B(Icons.Default.Edit, "Upravit") { Files.openWith(act, i, true) }
                         B(Icons.Default.Info, "Info") { Acts.info(i) }
-                        B(Icons.Default.Delete, "Smazat") { Acts.delete(listOf(i)) { items = items.filter { it.id != i.id } } }
+                        B(Icons.Default.Delete, "Smazat") { Acts.delete(listOf(i)) }
                     }
                 }
             }

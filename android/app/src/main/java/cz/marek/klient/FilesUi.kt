@@ -53,10 +53,45 @@ object Acts {
             if (n > 0) Msg.show("Zkopírováno: " + Core.items(n) + ".")
         }
     } } }
-    fun delete(l: List<Item>, after: () -> Unit = {}) { Ui.dialog = { Confirm(if (l.size == 1) "Smazat ${l[0].name}?" else "Smazat " + Core.items(l.size) + "?", "Přesune se do koše ${Cloud.now.title}, odkud jde obnovit." + if (l.any { it.shared > 0 }) " Zmizí i lidem, se kterými je sdílíte." else "", "Smazat") {
-        done(); after()
-        App.run { val n = each(l) { Cloud.now.delete(it); Db.drop(listOf(it.id)) }; if (n > 0) Msg.show("V koši: " + Core.items(n) + "."); runCatching { Sync.refreshQuota() } }
-    } } }
+    private val deleting = PendingDeletes()
+
+    fun delete(l: List<Item>) {
+        val items = l.distinctBy { it.id }
+        if (items.isEmpty()) return
+        val title = if (items.size == 1) "Smazat ${items.first().name}?" else "Smazat ${Core.items(items.size)}?"
+        val warning = if (items.any { it.shared > 0 }) " Zmizí i lidem, se kterými je sdílíte." else ""
+        Ui.dialog = {
+            Confirm(title, "Přesune se do koše ${Cloud.now.title}, odkud jde obnovit.$warning", "Smazat") {
+                val batch = deleting.reserve(items)
+                done()
+                if (batch.isNotEmpty()) deleteConfirmed(batch)
+                else Msg.show("Mazání už probíhá.")
+            }
+        }
+    }
+
+    private fun deleteConfirmed(batch: List<Item>) {
+        App.run {
+            val removed = mutableSetOf<String>()
+            try {
+                each(batch) {
+                    Cloud.now.delete(it)
+                    Db.drop(listOf(it.id))
+                    removed += it.id
+                }
+            } finally {
+                App.ui {
+                    deleting.release(batch)
+                    if (removed.isNotEmpty()) {
+                        Nav.show = Nav.show?.without(removed)
+                        if (batch.any { it.media && it.id in removed }) Albums.rev++
+                        if (removed.size == batch.size) Msg.show("V koši: ${Core.items(removed.size)}.")
+                    }
+                }
+            }
+            if (removed.isNotEmpty()) runCatching { Sync.refreshQuota() }
+        }
+    }
     fun share(i: Item) { Ui.dialog = { ShareDialog(i) } }
     fun info(i: Item) { Ui.dialog = { InfoDialog(i) } }
     fun versions(i: Item) { Ui.dialog = { VersionsDialog(i) } }

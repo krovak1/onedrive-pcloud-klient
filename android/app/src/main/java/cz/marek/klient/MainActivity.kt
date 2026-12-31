@@ -29,9 +29,6 @@ import kotlinx.coroutines.Job as Task
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Co je právě otevřené přes hlavní obrazovku. */
-class Show(val items: List<Item>, val index: Int, val album: String = "")
-
 /** Kde se uživatel v aplikaci nachází. */
 object Nav {
     val TABS = listOf("home" to "Domů", "files" to "Soubory", "photos" to "Fotky", "shared" to "Sdílené", "prenosy" to "Přenosy")
