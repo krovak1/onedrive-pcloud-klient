@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Udělá všechno: podpisový klíč, nahrání na GitHub, sestavení, stažení APK a vydání obou aplikací.
 #   ./vse.sh             nahraje změny, sestaví, vyzkouší a vydá verzi z app/build.gradle.kts
+#   ./vse.sh --hotove       vydá už sestavená APK ze složky APK (nic nesestavuje)
 #   ./vse.sh --bez-vydani   jen nahraje a stáhne hotová APK do dist/
 # Kód je ve společném repozitáři. Vydání má každá aplikace ve vlastním, protože AppForge bere z repozitáře jedno APK.
 set -euo pipefail
@@ -14,6 +15,10 @@ command -v git >/dev/null || die "Chybí git."
 gh auth status >/dev/null 2>&1 || gh auth login -w -p https
 gh auth setup-git >/dev/null 2>&1 || true
 
+if [ "${1:-}" = "--hotove" ]; then
+  D=APK; ls "$D"/*-"$VER"-android.apk >/dev/null 2>&1 || die "Ve složce APK chybí hotové soubory verze $VER."
+else
+D=android/dist
 echo "== 1/4 Podpisový klíč"
 K="$HOME/cloud-klient-klic"
 if [ ! -s "$K/podpis.jks" ]; then
@@ -43,19 +48,21 @@ echo "Trvá to asi 10 minut. Průběh: https://github.com/$REPO/actions/runs/$ID
 gh run watch "$ID" -R "$REPO" --exit-status --interval 15 >/dev/null || die "Sestavení nebo testy selhaly: https://github.com/$REPO/actions/runs/$ID"
 rm -rf android/dist; mkdir -p android/dist; gh run download "$ID" -R "$REPO" -n apk -D android/dist; ls -la android/dist
 [ "${1:-}" = "--bez-vydani" ] && { echo "✔ APK jsou v android/dist"; exit 0; }
+fi
 
 echo "== 4/4 Vydání $VER"
+ZMENY=$(mktemp)
 vydej() { # repozitář, název, soubor, popis, ikona
   gh repo view "$1" >/dev/null 2>&1 || {
     gh repo create "$1" --public --description "$4"
     T=$(mktemp -d); mkdir -p "$T/assets"; cp "$5" "$T/assets/icon.png"
     printf '# %s\n\n%s\n\nAPK stáhnete ve [vydáních](https://github.com/%s/releases). Zdrojový kód obou aplikací je v [%s](https://github.com/%s/tree/main/android).\n' "$2" "$4" "$1" "$REPO" "$REPO" > "$T/README.md"
-    (cd "$T"; git init -qb main; git add -A; git commit -qm "$2"; git push -q "https://github.com/$1.git" main); rm -rf "$T"
+    (cd "$T"; git init -qb main; git add -A; git -c user.name=krovak1 -c user.email=krovak1@users.noreply.github.com commit -qm "$2"; git push -q "https://github.com/$1.git" main); rm -rf "$T"
   }
-  gh release view "v$VER" -R "$1" >/dev/null 2>&1 && die "Vydání $VER v $1 už je. Zvyšte versionName i versionCode v android/app/build.gradle.kts."
-  awk -v v="## $VER" 'index($0, v) == 1 {p = 1; next} /^## /{p = 0} p' android/CHANGELOG.md > /tmp/zmeny.md
-  gh release create "v$VER" -R "$1" --title "$2 $VER" --notes-file /tmp/zmeny.md "$3"
+  gh release view "v$VER" -R "$1" >/dev/null 2>&1 && { echo "Vydání $VER v $1 už je, přeskakuji. Pro nové zvyšte versionName i versionCode v android/app/build.gradle.kts."; return; }
+  awk -v v="## $VER" 'index($0, v) == 1 {p = 1; next} /^## /{p = 0} p' android/CHANGELOG.md > "$ZMENY"
+  gh release create "v$VER" -R "$1" --title "$2 $VER" --notes-file "$ZMENY" "$3"
 }
-vydej "$OD" "OneDrive Klient pro Android" "android/dist/OneDrive-Klient-$VER-android.apk" "OneDrive pro Android: správce souborů, galerie a automatické zálohování" assets/onedrive-klient.png
-vydej "$PC" "pCloud Klient pro Android" "android/dist/pCloud-Klient-$VER-android.apk" "pCloud pro Android: správce souborů, galerie a automatické zálohování" assets/pcloud-klient.png
+vydej "$OD" "OneDrive Klient pro Android" "$D/OneDrive-Klient-$VER-android.apk" "OneDrive pro Android: správce souborů, galerie a automatické zálohování" assets/onedrive-klient.png
+vydej "$PC" "pCloud Klient pro Android" "$D/pCloud-Klient-$VER-android.apk" "pCloud pro Android: správce souborů, galerie a automatické zálohování" assets/pcloud-klient.png
 echo "✔ Hotovo: https://github.com/$OD/releases a https://github.com/$PC/releases"
