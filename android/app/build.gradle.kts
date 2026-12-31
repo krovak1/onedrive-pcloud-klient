@@ -12,8 +12,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     // Dvě samostatné aplikace z jednoho kódu, stejně jako OneDrive Klient a pCloud Klient pro počítač.

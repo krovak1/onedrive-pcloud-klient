@@ -61,7 +61,9 @@ object Db {
     fun changed() { if (!waiting) { waiting = true; main.postDelayed({ waiting = false; rev++ }, 120) } }
     fun clear() { for (t in listOf("items", "gone", "recent", "star", "linked", "offline", "local", "opened", "backup", "jobs")) db.delete(t, null, null); changed() }
 
-    private fun <T> rows(sql: String, vararg a: Any, f: (Cursor) -> T): List<T> = db.rawQuery(sql, a.map { "$it" }.toTypedArray()).use { c -> ArrayList<T>(c.count).also { while (c.moveToNext()) it += f(c) } }
+    private fun <T> rows(sql: String, vararg a: Any, f: (Cursor) -> T): List<T> =
+        db.readRows(sql, a.map { it.toString() }.toTypedArray(), f)
+
     private fun one(sql: String, vararg a: Any): Long = rows(sql, *a) { it.getLong(0) }.firstOrNull() ?: 0
     private fun exec(sql: String, vararg a: Any) = db.execSQL(sql, a)
     private inline fun tx(f: () -> Unit) { val d = db; d.beginTransactionNonExclusive(); try { f(); d.setTransactionSuccessful() } finally { d.endTransaction() } }
