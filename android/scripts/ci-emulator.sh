@@ -9,7 +9,17 @@ sw() { adb shell input swipe $((W*$1/100)) $((H*$2/100)) $((W*$3/100)) $((H*$4/1
 radek() { ui t; echo $((W*89/100)) $(python3 scripts/ci_ui.py find shots/t.xml "$1" | cut -d' ' -f2); }
 ui() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "shots/$1.xml" >/dev/null 2>&1; }
 text() { python3 scripts/ci_ui.py texts "shots/$1.xml"; }
-shot() { ui "$1"; adb exec-out screencap -p > "shots/$1.png" 2>/dev/null; echo "OBRAZOVKA $1: $(text "$1")"; }
+shot() { ui "$1"; adb exec-out screencap -p > "shots/$1.png" 2>/dev/null; echo "OBRAZOVKA $1: $(text "$1")"
+  python3 - "$1" "$APP-$API" <<'P'
+import base64, io, sys
+from PIL import Image
+try:
+    im = Image.open(f"shots/{sys.argv[1]}.png").convert("RGB"); im = im.resize((420, im.height * 420 // im.width)); b = io.BytesIO(); im.save(b, "WEBP", quality=62)
+    s = base64.b64encode(b.getvalue()).decode()
+    for i in range(0, len(s), 8000): print("SNIMEK", f"{sys.argv[2]}-{sys.argv[1]}", i // 8000, s[i:i + 8000])
+except Exception as e: print("bez snímku", e)
+P
+}
 fail() { echo "::error title=$APP API $API: $1::$(echo "$2" | tr '\n' ' ' | cut -c1-900)"; FAILED=1; }
 has() { local n; for n in 1 2 3 4; do text "$1" | grep -qF "$2" && return 0; sleep 3; ui "$1"; done; fail "Na obrazovce $1 chybí: $2" "$(text "$1")"; }
 hasnt() { ui "$1"; text "$1" | grep -qF "$2" && fail "Na obrazovce $1 nemá být: $2" "$(text "$1")"; }
@@ -73,7 +83,7 @@ sw 50 81 50 21 300; sleep 4; shot 05-fotky-dole; crash "posun Fotek"
 tap "Vzpomínky" "" 4; shot 05-vzpominky; has 05-vzpominky "Před rokem"; crash "Vzpomínky"
 tap "Složky" "" 4; shot 05-slozky; has 05-slozky "Dovolená"; crash "složky"
 if [ $APP = onedrive ]; then tap "Alba" "" 4; shot 05-alba; crash "alba"; fi
-go "--es karta home" 2; go "--es karta photos" 4; adb shell input tap $((W/6)) $((H*42/100)); sleep 6; shot 06-fotka; has 06-fotka "Upravit"; crash "prohlížeč"
+go "--es karta photos" 2; go "--es karta photos" 5; adb shell input tap $((W/6)) $((H*42/100)); sleep 6; shot 06-fotka; has 06-fotka "Upravit"; crash "prohlížeč"
 sw 83 47 13 47 200; sleep 4; shot 06-dalsi; tap "Info"; shot 06-info; has 06-info "Rozměry"; tap "Zavřít"; back; crash "prohlížeč 2"
 # které složky ukazuje galerie
 go "--es karta galerie" 5; shot 07-galerie; has 07-galerie "Všechny složky"; tap "Jen vybrané" "" 4; shot 07-jen; tap "Obrázky" "" 4; shot 07-podslozky; has 07-podslozky "Dovolená"
@@ -81,11 +91,11 @@ adb shell input tap $(radek "Dovolená"); sleep 4; shot 07-vybrano; go "--es kar
 go "--es karta galerie" 4; tap "Všechny složky"
 go "--es karta uloziste" 4; shot 08-misto; has 08-misto "Největší soubory"; go "--es karta shared" 4; shot 08-sdilene; has 08-sdilene "Smlouva.docx"; crash "Sdílené"
 # automatické nahrávání: fotoaparát ano, jiná složka ne
-go "--es karta set" 3; shot 09-nastaveni; has 09-nastaveni "Automatické nahrávání"; tap "Fotky a videa" "" 4; shot 09-pravidlo; has 09-pravidlo "/$CIL"; has 09-pravidlo "Fotoaparát"; crash "pravidlo"
-sw 50 81 50 21 300; sleep 2; shot 09-pravidlo-dole; sw 50 81 50 12 300; sleep 2; shot 09-pravidlo-konec; crash "pravidlo dole"
+go "--es karta set" 3; shot 09-nastaveni; has 09-nastaveni "Automatické nahrávání"; tap "Fotky a videa" "" 4; shot 09-pravidlo; has 09-pravidlo "Fotoaparát"; crash "pravidlo"
+sw 50 81 50 21 300; sleep 2; shot 09-pravidlo-dole; sw 50 81 50 12 300; sleep 2; shot 09-pravidlo-konec; has 09-pravidlo-konec "/$CIL"; crash "pravidlo dole"
 tap "Zapnout automatické" "" 6; ceka "$CIL/2026/05/IMG_20260510_101112.jpg"; ceka "$CIL/2026/05/IMG_20260511_101112.jpg"
 stav | grep -q "IMG_20260512_101112" && fail "Nahrála se i nevybraná složka" "$(stav | tail -5)"
-crash "nahrávání fotek"; shot 09-nahrano; has 09-nahrano "Všechno už je nahrané"
+crash "nahrávání fotek"; for _ in 1 2 3; do sw 50 25 50 90 250; done; sleep 2; shot 09-nahrano; has 09-nahrano "Všechno už je nahrané"
 # pravidlo na soubory z Download
 go "--es karta set" 3; tap "Soubory" last 4; tap "Vybrat složky v telefonu" "" 4; shot 10-telefon; has 10-telefon "Download"
 tap "Download" "" 3; adb shell input tap $(radek "Prace"); sleep 2; shot 10-vyber; tap "Použít výběr" "" 4; shot 10-soubory; has 10-soubory "Download/Prace"; crash "složky telefonu"
@@ -94,7 +104,10 @@ go "--es karta misto" 5; tap "Nic" "" 6; shot 11-uvolnit; has 11-uvolnit "2 polo
 go "--es karta prenosy" 3; shot 12-prenosy; go "--es karta home" 4; shot 12-domu; has 12-domu "Všechno je nahrané"; crash "Přenosy"
 # hledání, motivy, naležato
 tap "Hledat"; adb shell input text faktura; sleep 4; shot 13-hledani; has 13-hledani "Faktura 2026.pdf"; back; back; back; crash "hledání"
-for m in Světlý Mušle Neon; do go "--es karta set" 3; for _ in 1 2 3 4 5; do ui t; text t | grep -q "Jantar\|Podle telefonu" && break; sw 50 72 50 38 300; sleep 1; done; ui t; text t | grep -q "$m" || { xy=$(python3 scripts/ci_ui.py find shots/t.xml "Tmavý"); adb shell input swipe $((W*8/10)) ${xy#* } $((W/5)) ${xy#* } 300; sleep 1; }; tap "$m"; go "--es karta home" 3; shot "14-$(echo $m | tr -cd A-Za-z)"; crash "motiv $m"; done
+for m in light mussel retro amber neon dark; do go "--es motiv $m --es karta home" 4; shot "14-$m"; go "--es karta photos" 2; go "--es karta photos" 3; [ $m = mussel ] && { shot 14-mussel-fotky; go "--es karta set" 3; shot 14-mussel-nastaveni; }; crash "motiv $m"; done
+# povolení a vlastní Domů
+go "--es karta povoleni" 4; shot 16-povoleni; has 16-povoleni "Běh na pozadí bez omezení"; crash "povolení"
+go "--es karta home" 3; for _ in 1 2 3 4 5; do sw 50 80 50 20 250; done; sleep 2; tap "Upravit Domů" "" 3; shot 16-domu; has 16-domu "Rychlé akce"; tap "Dolů: Místo v cloudu"; tap "Uložit" "" 3; go "--es karta home" 3; for _ in 1 2 3 4 5; do sw 50 25 50 90 250; done; sleep 2; shot 16-domu-po; crash "Domů"
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4; go "--es karta photos" 4; shot 15-nalezato; crash "naležato"; adb shell settings put system user_rotation 0; sleep 3
 # cloud ve výběru souborů Androidu
 adb shell content query --uri content://$PKG.dokumenty/root 2>&1 | grep -q "title=$NAME" || adb shell dumpsys package providers | grep -q "$PKG.dokumenty" || fail "Chybí ve výběru souborů" ""

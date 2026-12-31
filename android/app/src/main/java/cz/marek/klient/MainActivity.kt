@@ -159,6 +159,7 @@ class MainActivity : ComponentActivity() {
         if (i == null) return
         if (BuildConfig.ZKOUSKA) {
             i.getStringExtra("test")?.let { App.prefs.put("test", it) }
+            i.getStringExtra("motiv")?.let { App.prefs.put("motiv", it) }
             i.getStringExtra("ucet")?.let { t -> Cloud.now.inject(if (Cloud.now.id == "pc") """{"token":"$t","host":"x"}""" else """{"refresh":"$t"}""") }
         }
         val l: List<Uri> = @Suppress("DEPRECATION") when (i.action) {

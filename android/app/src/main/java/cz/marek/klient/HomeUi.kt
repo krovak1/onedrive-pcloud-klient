@@ -138,9 +138,10 @@ object Free { var reload by mutableIntStateOf(0) }
 
 @Composable
 fun PageScreen(page: String, act: MainActivity) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    // každá stránka má vlastní stav, jinak by se další pravidlo otevřelo odrolované jako to předchozí
+    key(page) { Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         when (page) { "kos" -> TrashPage(); "offline" -> ListPage("Offline v telefonu") { Db.offlineItems() }; "hvezdy" -> ListPage("Oblíbené") { Db.starred() }; "misto" -> FreePage(act); "uloziste" -> StoragePage(); "galerie" -> GalleryPage(); "povoleni" -> NeedsPage(act); else -> if (page.startsWith("pravidlo:")) RulePage(page.drop(9), act) }
-    }
+    } }
 }
 
 @Composable
