@@ -66,9 +66,16 @@ photo() {
     adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///storage/emulated/0/$dir/$name" >/dev/null
   fi
 }
-photo IMG_20260510_101112.jpg DCIM/Camera
-photo IMG_20260511_101112.jpg DCIM/Camera
-photo IMG_20260512_101112.jpg Pictures/Jine
+if [ "$API" -ge 30 ]; then
+  for _ in $(seq 45); do
+    adb shell content query --uri content://media/external_primary/images/media --projection _id 2>&1 | grep -Eq 'No result|Row:' && break
+    sleep 2
+  done
+  sleep 5
+fi
+photo IMG_20260510_101112.jpg DCIM/Camera || { sleep 5; photo IMG_20260510_101112.jpg DCIM/Camera; }
+photo IMG_20260511_101112.jpg DCIM/Camera || { sleep 5; photo IMG_20260511_101112.jpg DCIM/Camera; }
+photo IMG_20260512_101112.jpg Pictures/Jine || { sleep 5; photo IMG_20260512_101112.jpg Pictures/Jine; }
 adb push tel/vypis.pdf /sdcard/Download/Prace/ >/dev/null; adb push tel/hra.apk /sdcard/Download/Prace/ >/dev/null
 adb shell content query --uri content://media/external/images/media --projection _id:_display_name:_size
 
@@ -88,6 +95,7 @@ adb logcat -c
 go "" 8; shot 01-prihlaseni; has 01-prihlaseni "Přihlásit se k"; crash "první spuštění"
 adb shell am force-stop $PKG
 go "--es test http://10.0.2.2:8099 --es ucet T" 10; shot 02-domu; has 02-domu "Volné"; has 02-domu "V tento den"; crash "Domů"
+if [ "${MOBILE_ONLY:-0}" != 1 ]; then
 sw 50 72 50 25 400; sleep 3; shot 02-domu-dole; crash "Domů dole"
 # soubory
 go "--es karta files"; shot 03-soubory; has 03-soubory "Dokumenty"; has 03-soubory "Obrázky"; crash "Soubory"
@@ -115,6 +123,7 @@ go "--es karta galerie" 5; shot 07-galerie; has 07-galerie "Všechny složky"; t
 adb shell input tap $(radek "Dovolená"); sleep 4; shot 07-vybrano; go "--es karta photos" 5; shot 07-vysledek; hasnt 07-vysledek "Dnes"; crash "výběr galerie"
 go "--es karta galerie" 4; tap "Všechny složky"
 go "--es karta uloziste" 4; shot 08-misto; has 08-misto "Největší soubory"; go "--es karta shared" 4; shot 08-sdilene; has 08-sdilene "Smlouva.docx"; crash "Sdílené"
+fi
 # automatické nahrávání: fotoaparát ano, jiná složka ne
 go "--es karta set" 3; shot 09-nastaveni; has 09-nastaveni "Automatické nahrávání"; tap "Fotky a videa" "" 4; shot 09-pravidlo; has 09-pravidlo "Fotoaparát"; crash "pravidlo"
 sw 50 81 50 21 300; sleep 2; shot 09-pravidlo-dole; sw 50 81 50 12 300; sleep 2; shot 09-pravidlo-konec; has 09-pravidlo-konec "/$CIL"; crash "pravidlo dole"
@@ -132,6 +141,10 @@ fi
 ceka "$CIL/2026/05/IMG_20260510_101112.jpg"; ceka "$CIL/2026/05/IMG_20260511_101112.jpg"
 stav | grep -q "IMG_20260512_101112" && fail "Nahrála se i nevybraná složka" "$(stav | tail -5)"
 adb shell svc wifi enable; sleep 6; crash "nahrávání fotek"; for _ in 1 2 3; do sw 50 25 50 90 250; done; sleep 2; shot 09-nahrano; has 09-nahrano "Všechno už je nahrané"
+if [ "${MOBILE_ONLY:-0}" = 1 ]; then
+  stav | grep IMG_202605
+  exit "$FAILED"
+fi
 # pravidlo na soubory z Download
 go "--es karta set" 3; tap "Soubory" last 4; tap "Vybrat složky v telefonu" "" 4; shot 10-telefon; has 10-telefon "Download"
 tap "Download" "" 3; adb shell input tap $(radek "Prace"); sleep 2; shot 10-vyber; tap "Použít výběr" "" 4; shot 10-soubory; has 10-soubory "Download/Prace"; crash "složky telefonu"
