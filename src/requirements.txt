@@ -1,2 +1,2 @@
-PyQt6>=6.6
-PyQt6-WebEngine>=6.6
+PyQt6>=6.5
+requests>=2.31

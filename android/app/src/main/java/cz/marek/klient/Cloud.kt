@@ -35,10 +35,6 @@ class Source(val size: Long, val modified: Long, val made: Long = modified, val 
 
 typealias Progress = (Long) -> Unit
 
-/**
- * OneDrive (Microsoft Graph) a pCloud za stejným rozhraním, stejně jako v klientovi pro počítač. Volat mimo hlavní vlákno.
- * Registrace obou aplikací patří Marku Chromému a jsou veřejné, bez tajného klíče.
- */
 abstract class Cloud(val id: String, val title: String) {
     protected var acc: JSONObject
         get() = fake ?: runCatching { JSONObject(App.prefs.secret("ucet_$id")) }.getOrDefault(JSONObject())
@@ -51,7 +47,6 @@ abstract class Cloud(val id: String, val title: String) {
 
     abstract val root: String
     abstract val web: String
-    abstract fun login(open: (String) -> Unit, cancelled: () -> Boolean)
     abstract fun quota(): Quota
 
     abstract fun children(id: String): List<Item>
@@ -106,78 +101,21 @@ abstract class Cloud(val id: String, val title: String) {
     open val opensLinks get() = false
     open fun openLink(url: String): Item = throw CloudError("$title tohle neumí.")
 
-    // ---------------------------------------------------------------- společné
-    /** Jen ladicí sestavení: zkouška proti náhradnímu serveru. */
-    protected val test: String get() = if (BuildConfig.ZKOUSKA) App.prefs.str("test") else ""
-
     companion object {
-        val now: Cloud by lazy { if (BuildConfig.CLOUD == "pc") PCloud else OneDrive }
-
-        private const val B64 = Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
-        fun random(n: Int): String = Base64.encodeToString(ByteArray(n).also { SecureRandom().nextBytes(it) }, B64)
-        fun sha256(s: String): String = Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(s.toByteArray()), B64)
-
-        /** Počká na odpověď z prohlížeče na adrese localhost v tomto telefonu. port 0 = libovolný volný. */
-        fun listen(port: Int, title: String, cancelled: () -> Boolean, start: (String) -> Unit): Uri {
-            val srv = try { ServerSocket(port, 5, InetAddress.getByName("127.0.0.1")) } catch (_: IOException) { throw CloudError("Přihlášení teď nejde spustit, port $port používá jiná aplikace.") }
-            srv.use {
-                srv.soTimeout = 500
-                val back = "http://localhost:${srv.localPort}"
-                start(back)
-                val end = System.currentTimeMillis() + 900_000
-                var late = false                       // po probuzení uspané aplikace ještě vyřídit čekající spojení
-                while (!cancelled()) {
-                    if (System.currentTimeMillis() > end) { if (late) break else late = true }
-                    val s = try { srv.accept() } catch (_: SocketTimeoutException) { continue }
-                    s.use {
-                        it.soTimeout = 5000
-                        val line = runCatching { it.getInputStream().bufferedReader().readLine() }.getOrNull().orEmpty()
-                        val u = Uri.parse(back + line.split(' ').getOrElse(1) { "/ne" })
-                        val ok = u.getQueryParameter("code") != null || u.getQueryParameter("access_token") != null
-                        val done = ok || u.getQueryParameter("error") != null
-                        val hash = !done && u.path == "/"      // pCloud vrací přihlášení za znakem #, který prohlížeč serveru neposílá; stránka ho předá sama
-                        val text = if (ok) "Hotovo, $title je připojený." else if (hash) "Dokončuji přihlášení…" else "Přihlášení se nepovedlo."
-                        val name = App.ctx.getString(R.string.app_name)
-                        val html = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>$name</title>" +
-                            "<body style='font:18px sans-serif;background:#0d1014;color:#e8ebf0;display:grid;place-items:center;height:90vh;text-align:center'>" +
-                            "<div><h2>$text</h2><p><a style='color:#7fb2ff' href='${BuildConfig.APPLICATION_ID.substringAfterLast('.')}://zpet'>Zpět do aplikace $name</a></div>" +
-                            if (hash) "<script>if(location.hash.length>1)location.replace('/cb?'+location.hash.substring(1))</script>" else ""
-                        val body = (if (done || hash) html else "").toByteArray()
-                        runCatching {
-                            it.getOutputStream().apply {
-                                write(("HTTP/1.1 ${if (done || hash) "200 OK" else "404 Not Found"}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
-                                    "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n").toByteArray())
-                                write(body); flush()
-                            }
-                        }
-                        if (done) return u
-                    }
-                }
-            }
-            throw CloudError(if (cancelled()) "" else "Přihlášení vypršelo, zkuste to znovu.")
-        }
-
-        fun check(q: Uri, state: String) {
-            if (q.getQueryParameter("state") != state) throw CloudError("Neplatná odpověď přihlášení.")
-            if (q.getQueryParameter("error") != null) throw CloudError(q.getQueryParameter("error_description") ?: "Přístup nebyl povolen.")
-        }
-
-        /** Po návratu z prohlížeče může být aplikace ještě bez sítě → zkoušet, dokud se nepřipojí. */
-        fun <T> online(cancelled: () -> Boolean, fn: () -> T): T {
-            val end = System.currentTimeMillis() + 180_000
-            while (true) {
-                try { return fn() } catch (e: CloudError) { throw e } catch (e: IOException) {
-                    if (cancelled() || System.currentTimeMillis() > end) throw CloudError("Nejde se připojit k internetu.")
-                    Thread.sleep(1500)
-                }
-            }
-        }
+        val now: Cloud get() = Drive
     }
 }
 
 object Net {
     val http: OkHttpClient by lazy {
-        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().addNetworkInterceptor { c ->
+            val r = c.request()
+            val u = r.url
+            if (u.isHttps && u.host == "www.googleapis.com" && u.port == 443 &&
+                (u.encodedPath.startsWith("/drive/v3/") || u.encodedPath.startsWith("/upload/drive/v3/")) && r.header("Authorization") == null)
+                c.proceed(r.newBuilder().header("Authorization", "Bearer " + Drive.token()).build())
+            else c.proceed(r)
+        }.connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build()
     }
 
     fun error(x: Response): CloudError {

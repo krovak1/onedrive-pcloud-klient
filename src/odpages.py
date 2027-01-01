@@ -19,12 +19,6 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCom
                              QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy,
                              QSpinBox, QStackedWidget, QTableView, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-try:    # musí se importovat dřív než vznikne QApplication
-    from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
-    from PyQt6.QtWebEngineWidgets import QWebEngineView
-    HAVE_WEB = True
-except ImportError:
-    HAVE_WEB = False
 
 import odwidgets as W
 from odbrand import BRAND  # noqa: E402
@@ -38,7 +32,7 @@ PNAME = BRAND["service"]                # OneDrive | pCloud
 
 def _p(text):
     return text.replace("OneDrive", PNAME)
-VERSION = "4.1.6"
+VERSION = "1.0.0-beta.1"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -261,150 +255,6 @@ class HistoryModel(QAbstractTableModel):
 
 
 # ---------------------------------------------------------------- přihlášení ve vestavěném okně
-if HAVE_WEB:
-
-    def web_diagnostics(view, page, info, log=logging.getLogger("onedrive")):
-        """Při bílé stránce aspoň zjistit proč: chyba načtení / pád procesu WebEngine se zapíše do logu a ukáže v okně."""
-        def loaded(ok):
-            if not ok:
-                log.warning("WebEngine: stránku se nepodařilo načíst: %s", view.url().toString())
-                info.setText("Stránku se nepodařilo načíst (zkontroluj připojení k internetu). Zkus to znovu nebo se přihlas e-mailem a heslem.")
-        def crashed(status, code):
-            log.error("WebEngine: vykreslovací proces skončil (%s, kód %s)", status, code)
-            info.setText("Webové okno selhalo. Zavři ho a přihlas se e-mailem a heslem, případně přes vlastní client ID.")
-        page.loadFinished.connect(loaded)
-        page.renderProcessTerminated.connect(crashed)
-        page.javaScriptConsoleMessage = lambda lvl, msg, line, src: log.debug("web: %s (%s:%s)", msg, src, line)
-    
-
-    class LoginPageWeb(QWebEnginePage):
-        captured = pyqtSignal(str)
-        marker = "/oauth2/nativeclient"
-
-        def acceptNavigationRequest(self, url, nav_type, is_main_frame):
-            s = url.toString()
-            if self.marker in s:      # zachytit kód dřív, než Microsoft přesměruje na /wrongplace
-                self.captured.emit(s)
-                return False
-            return super().acceptNavigationRequest(url, nav_type, is_main_frame)
-
-    class LoginDialog(QDialog):
-        def __init__(self, auth, parent=None, pcloud=False):
-            super().__init__(parent)
-            self.auth, self.busy, self.task, self.pcloud = auth, False, None, pcloud
-            self.setWindowTitle("Přihlášení k pCloudu" if pcloud else "Přihlášení k Microsoft účtu")
-            self.resize(520, 720)
-            lay = QVBoxLayout(self)
-            lay.setContentsMargins(0, 0, 0, 0)
-            self.info = label("Přihlas se ke svému pCloudu." if pcloud else "Přihlas se svým Microsoft účtem.", "muted", True)
-            self.info.setContentsMargins(16, 12, 16, 8)
-            lay.addWidget(self.info)
-            self.profile = QWebEngineProfile(self)      # soukromý profil, nic se neukládá
-            self.page = LoginPageWeb(self.profile, self)
-            if pcloud:
-                self.page.marker = "localhost:53682"
-            self.page.captured.connect(self.on_captured)
-            self.view = QWebEngineView(self)
-            self.view.setPage(self.page)
-            lay.addWidget(self.view, 1)
-            web_diagnostics(self.view, self.page, self.info)
-            self.restart()
-
-        def restart(self):
-            self.flow = self.auth.begin_web() if self.pcloud else self.auth.begin_native()
-            self.view.setVisible(True)
-            self.view.load(QUrl(self.flow["url"]))
-
-        def on_captured(self, url):
-            if self.busy:
-                return
-            self.busy = True
-            self.view.setVisible(False)
-            self.info.setText("Dokončuji přihlášení…")
-            fin = self.auth.finish_web if self.pcloud else self.auth.finish_native
-            self.task = Task(lambda: fin(self.flow, url), self)
-            self.task.result.connect(self.on_finished)
-            self.task.start()
-
-        def on_finished(self, _res, err):
-            self.busy = False
-            if err:
-                self.info.setText("Přihlášení se nezdařilo: " + err + " – zkus to prosím znovu.")
-                self.restart()
-            else:
-                self.accept()
-
-        def done(self, r):
-            self.view.deleteLater()
-            self.page.destroyed.connect(self.profile.deleteLater)
-            self.page.deleteLater()
-            super().done(r)
-
-
-    class PCloudWebDialog(QDialog):
-        """Přihlášení na webu my.pcloud.com (funguje i s ověřovacím kódem); přístupový token se vezme z cookies přihlášené relace."""
-
-        def __init__(self, auth, parent=None):
-            super().__init__(parent)
-            self.auth, self.tried, self.task, self.queue = auth, set(), None, []
-            self.setWindowTitle("Přihlášení k pCloudu")
-            self.resize(560, 740)
-            lay = QVBoxLayout(self)
-            lay.setContentsMargins(0, 0, 0, 0)
-            self.info = label("Přihlas se na stránce pCloudu. Okno se zavře samo (příště už přihlášení pamatuje).", "muted", True)
-            self.info.setContentsMargins(16, 12, 16, 8)
-            lay.addWidget(self.info)
-            # trvalý profil: web pCloudu zůstane přihlášený, takže po vypršení tokenu stačí okno otevřít a samo se zavře
-            self.profile = QWebEngineProfile("pcloud-web", self)
-            try:
-                store = CONF_DIR / "webprofile"
-                store.mkdir(parents=True, exist_ok=True)
-                self.profile.setPersistentStoragePath(str(store))
-                self.profile.setCachePath(str(store / "cache"))
-                self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies)
-            except OSError:
-                pass
-            self.profile.cookieStore().cookieAdded.connect(self.on_cookie)
-            self.profile.cookieStore().loadAllCookies()
-            self.page = QWebEnginePage(self.profile, self)
-            self.view = QWebEngineView(self)
-            self.view.setPage(self.page)
-            lay.addWidget(self.view, 1)
-            web_diagnostics(self.view, self.page, self.info)
-            self.view.load(QUrl("https://my.pcloud.com/"))
-
-        def on_cookie(self, c):
-            name = bytes(c.name()).decode(errors="ignore")
-            val = bytes(c.value()).decode(errors="ignore")
-            if "pcloud" not in c.domain() or len(val) < 20 or "auth" not in name.lower() or val in self.tried:
-                return
-            self.tried.add(val)
-            self.queue.append(val)
-            self.next_token()
-
-        def next_token(self):
-            if self.task is not None or not self.queue:
-                return
-            val = self.queue.pop(0)
-            self.task = Task(lambda: self.auth.finish_token(val), self)
-            self.task.result.connect(self.on_done)
-            self.task.start()
-
-        def on_done(self, _res, err):
-            self.task = None
-            if not err:
-                self.accept()
-            else:
-                self.next_token()
-
-        def done(self, r):
-            self.view.deleteLater()
-            self.page.destroyed.connect(self.profile.deleteLater)
-            self.page.deleteLater()
-            super().done(r)
-
-
-# ---------------------------------------------------------------- společné prvky
 class Page(QWidget):
     title = ""
 
@@ -1380,7 +1230,7 @@ class HistoryPage(Page):
         m.exec(self.table.viewport().mapToGlobal(pos))
 
     def export(self):
-        fn, _ = QFileDialog.getSaveFileName(self, "Exportovat historii", "historie-onedrive.csv", "CSV (*.csv)")
+        fn, _ = QFileDialog.getSaveFileName(self, "Exportovat historii", "historie-gdrive.csv", "CSV (*.csv)")
         if not fn:
             return
         with open(fn, "w", newline="", encoding="utf-8-sig") as f:
@@ -1471,7 +1321,7 @@ class LogsPage(Page):
         shown = [r for r in self.buf if self._match(r)]
         self.view.appendHtml("<br>".join(self._html(r) for r in shown) if shown else "")
         self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
-        self.info.setText(f"{len(shown)} z {len(self.buf)} řádků · soubor s logem: {self.ctl.cfg.dir / 'onedrive-klient.log'}")
+        self.info.setText(f"{len(shown)} z {len(self.buf)} řádků · soubor s logem: {self.ctl.cfg.dir / 'gdrive-klient.log'}")
 
     def on_show(self):
         self.render()
@@ -1483,7 +1333,7 @@ class LogsPage(Page):
         QGuiApplication.clipboard().setText(self._text())
 
     def save(self):
-        fn, _ = QFileDialog.getSaveFileName(self, "Uložit log", "onedrive-klient.log", "Text (*.log *.txt)")
+        fn, _ = QFileDialog.getSaveFileName(self, "Uložit log", "gdrive-klient.log", "Text (*.log *.txt)")
         if fn:
             Path(fn).write_text(self._text(), encoding="utf-8")
 
@@ -1759,7 +1609,7 @@ class SettingsPage(Page):
             lay.addWidget(c)
 
         # účet
-        acct_default = "Účet pCloud" if PNAME == "pCloud" else "Microsoft účet"
+        acct_default = "Účet pCloud" if PNAME == "pCloud" else "účet Google"
         self.acct_lb = label(ctl.account or acct_default, "h2")
         out = QPushButton("Odhlásit")
         out.setObjectName("danger")
@@ -1771,7 +1621,7 @@ class SettingsPage(Page):
         box = QVBoxLayout()
         box.setSpacing(1)
         box.addWidget(self.acct_lb)
-        box.addWidget(label("pCloud" if PNAME == "pCloud" else "Microsoft OneDrive", "small"))
+        box.addWidget(label("pCloud" if PNAME == "pCloud" else "Disk Google", "small"))
         rl.addLayout(box, 1)
         rl.addWidget(out)
         section("Účet", [row])
@@ -1851,17 +1701,6 @@ class SettingsPage(Page):
             setting_row("Upozornění", "Oznámení o konfliktech a chybách.", self.t_notif),
             setting_row("Vzhled", "", self.theme),
             setting_row("Podrobnost logu v souboru", "V okně Logy je vždy vidět vše.", self.loglvl)]
-        if _sys.platform.startswith("linux"):
-            sys_rows.append(setting_row("Integrace s Dolphinem (KDE)",
-                                        "Volitelný plugin pro overlay ikony. Menu „Sdílený odkaz“ funguje i bez něj.",
-                                        self.dolphin_w))
-        if _sys.platform.startswith("win"):
-            menu_on, overlay_on = explorer_status()
-            st = label(("menu: ano" if menu_on else "menu: ne") + " · " + ("overlay ikony: ano" if overlay_on else "overlay ikony: ne"), "small")
-            st.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            sys_rows.append(setting_row("Integrace s Průzkumníkem",
-                                        "Menu pravého tlačítka (sdílený odkaz) a overlay ikony stavu. Instalují se spolu s "
-                                        "aplikací; chybějící část doinstaluješ spuštěním instalátoru znovu.", st))
         section("Systém", sys_rows)
 
         # pokročilé
@@ -1872,7 +1711,6 @@ class SettingsPage(Page):
         cfgb = QPushButton("Otevřít")
         cfgb.clicked.connect(ctl.open_config_dir)
         section("Pokročilé", [
-            setting_row("Vlastní Client ID", "Jen pokud máš vlastní registraci aplikace v Microsoft Entra.", self.cid),
             setting_row("Složka s nastavením a logy", str(cfg.dir), cfgb),
             setting_row(f"{APP} {VERSION}", f"Samostatný klient {PNAME} pro Linux a Windows.", label(""))])
         lay.addStretch(1)
@@ -1956,29 +1794,10 @@ class LoginPage(Page):
         t = label(APP, "h1")
         t.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         card.lay.addWidget(t)
-        d = label("Přihlas se e-mailem a heslem k pCloudu. Heslo se pošle jen serveru pCloudu, "
-                  "aplikace si uloží pouze přístupový token." if self.pcloud else
-                  "Přihlas se svým Microsoft účtem. Jméno a heslo napíšeš přímo na přihlašovací stránku Microsoftu "
-                  "v okně aplikace – heslo aplikace nikdy nevidí.", "muted", True)
+        d = label("Přihlas se přes Google v systémovém prohlížeči. Složka se bude synchronizovat oběma směry. Změny i mazání se přenesou mezi počítačem a Diskem.", "muted", True)
         d.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         card.lay.addWidget(d)
-        self.email = QLineEdit()
-        self.email.setPlaceholderText("E-mail")
-        self.passw = QLineEdit()
-        self.passw.setPlaceholderText("Heslo")
-        self.passw.setEchoMode(QLineEdit.EchoMode.Password)
-        for w in (self.email, self.passw):
-            w.setMinimumHeight(38)
-            w.setVisible(self.pcloud)
-            w.returnPressed.connect(self.login)
-            card.lay.addWidget(w)
-        self.code = QLineEdit()
-        self.code.setPlaceholderText("Kód z ověřovací aplikace (dvoufázové ověření)")
-        self.code.setMinimumHeight(38)
-        self.code.setVisible(False)
-        self.code.returnPressed.connect(self.login)
-        card.lay.addWidget(self.code)
-        self.btn = QPushButton("Přihlásit se" if self.pcloud else "Přihlásit se k Microsoft účtu")
+        self.btn = QPushButton("Přihlásit se" if self.pcloud else "Přihlásit se přes Google")
         self.btn.setObjectName("primary")
         self.btn.setMinimumHeight(42)
         self.btn.clicked.connect(self.login)
@@ -1995,22 +1814,10 @@ class LoginPage(Page):
         chg.clicked.connect(self.change_folder)
         frow.addWidget(chg)
         card.lay.addLayout(frow)
-        self.adv_btn = QPushButton("Pokročilé: vlastní registrace aplikace")
+        self.adv_btn = QPushButton("Pokročilé · vlastní registrace OAuth")
         self.adv_btn.setObjectName("ghost")
-        self.adv_btn.clicked.connect(lambda: self.cid.setVisible(not self.cid.isVisible()))
-        if self.pcloud:
-            self.adv_btn.setText("Pokročilé: vlastní ID aplikace pCloudu (OAuth)")
+        self.adv_btn.clicked.connect(self.choose_json)
         card.lay.addWidget(self.adv_btn)
-        self.cid = QLineEdit(ctl.cfg.data.get("pcloud_client_id", "") if self.pcloud else ctl.cfg["client_id"])
-        self.cid.setPlaceholderText("ID aplikace z pCloud My Apps (Redirect URI: http://localhost:53682/)" if self.pcloud
-                                    else "ID aplikace (GUID) – přihlášení proběhne v prohlížeči")
-        self.cid.setVisible(bool(self.cid.text()))
-        card.lay.addWidget(self.cid)
-        self.web_btn = QPushButton("Přihlásit přes web pCloudu")
-        self.web_btn.setMinimumHeight(40)
-        self.web_btn.setVisible(self.pcloud)
-        self.web_btn.clicked.connect(self.login_web)
-        card.lay.addWidget(self.web_btn)
         row.addWidget(card)
         row.addStretch(1)
         outer.addLayout(row)
@@ -2022,39 +1829,34 @@ class LoginPage(Page):
             self.ctl.cfg["sync_dir"] = d
             self.folder.setText(f"Složka: {d}")
 
+    def choose_json(self):
+        import json, os
+        file, _ = QFileDialog.getOpenFileName(self, "Desktop app – přístup k Disku Google", "", "OAuth (*.json)")
+        if not file:
+            return
+        try:
+            v = json.loads(Path(file).read_text(encoding="utf-8-sig"))["installed"]
+            if not v["client_id"].endswith(".apps.googleusercontent.com"):
+                raise ValueError()
+            dst = self.ctl.cfg.dir / "client_secret.json"
+            tmp = dst.with_suffix(".tmp")
+            with os.fdopen(os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600),"w") as f:
+                json.dump({"installed":v},f)
+            tmp.replace(dst)
+            self.msg.setText("Registrace načtena. Nyní se přihlas.")
+        except Exception:
+            self.msg.setText("Zvol JSON klienta typu Desktop app z Google Cloud.")
+
     def login(self):
-        if self.pcloud:
-            if not self.email.text().strip() or not self.passw.text():
-                self.msg.setText("Zadej e-mail i heslo.")
-                return
-            self.msg.setText("")
-            self.btn.setEnabled(False)
-            self.ctl.login_pcloud(self.email.text().strip(), self.passw.text(), self.done, self.code.text().strip())
-            return
-        cid = self.cid.text().strip() if self.cid.isVisible() else ""
-        if cid and not re.fullmatch(r"[0-9a-fA-F-]{36}", cid):
-            self.msg.setText("ID aplikace má tvar GUID (36 znaků).")
-            return
         self.msg.setText("")
         self.btn.setEnabled(False)
-        self.ctl.login(cid, self.parent_window(), self.done)
-
-    def login_web(self):
-        self.msg.setText("")
-        self.ctl.login_pcloud_web(self.cid.text().strip() if self.cid.isVisible() else "", self.window(), self.done)
+        self.ctl.login("", self.parent_window(), self.done)
 
     def parent_window(self):
         return self.window()
 
     def done(self, ok, text):
         self.btn.setEnabled(True)
-        if not ok and getattr(self.ctl.auth, "need_code", False):
-            self.code.setVisible(True)
-            self.code.setFocus()
-            self.code.clear()
-        if ok:
-            self.passw.clear()
-            self.code.clear()
         self.msg.setText("" if ok else text)
 
 

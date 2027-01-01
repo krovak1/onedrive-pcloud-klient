@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GDrive Klient</string>
+    <color name="znacka">#FF4C8DFF</color>
+    <color name="znacka2">#FF2459C2</color>
+</resources>

@@ -1,7 +1,4 @@
-"""odcore – OneDrive klient od nuly: OAuth2 (PKCE + loopback), Microsoft Graph, obousměrná synchronizace.
-
-Bez externích závislostí (jen standardní knihovna). GUI je zvlášť (onedrive-native.py).
-"""
+"""GDrive Klient – OAuth 2.0 PKCE a obousměrná synchronizace."""
 import base64
 import difflib
 import fnmatch
@@ -53,14 +50,8 @@ def _conf_root():
 
 
 CONF_DIR = _conf_root() / BRAND["conf"]
-LEGACY_PCLOUD_DIR = _conf_root() / "onedrive-native" / "accounts" / "pcloud"       # pCloud z verze 3.4 (jeden program, více účtů)
-SCOPES = "Files.ReadWrite Files.ReadWrite.All offline_access"
-# Vlastní registrace aplikace OneDrive Klient v Microsoft Entra (veřejný klient, přesměrování http://localhost).
-# ID je veřejné; tajný klíč se nepoužívá.
-DEFAULT_CLIENT_ID = "e42f2a6e-a6ac-4eb8-8a51-2e8083291ecc"
-# ID, které používaly verze do 4.1.4 (abraunegg/onedrive): kvůli už přihlášeným uživatelům, jejich refresh token patří k němu.
-LEGACY_CLIENT_ID = "d50ca740-c83f-4d1b-b616-12c519384f0c"
-NATIVE_REDIRECT = "https://login.microsoftonline.com/common/oauth2/nativeclient"
+SCOPES = "https://www.googleapis.com/auth/drive"
+DEFAULT_CLIENT_ID='1004530709758-f8svngql7jrnaf13m736055ehg0ib74h.apps.googleusercontent.com'
 IGNORE = ("~$*", ".~lock.*", "*.odtmp", "*.part", "*.crdownload", ".DS_Store",
           "Thumbs.db", "desktop.ini", "*.tmp")
 BAD_CHARS = set('"*:<>?/\\|')
@@ -147,7 +138,7 @@ class Config:
         "client_id": "", "tenant": "common",
         "sync_dir": str(Path.home() / (BRAND["sync_dir_win"] if IS_WIN else BRAND["sync_dir"])),
         "exclude": [], "interval": 60,
-        "authority": "", "graph": "https://graph.microsoft.com/v1.0",
+
         "allow_mass_delete": False,
         "theme": "dark", "notifications": True, "realtime": True, "log_level": "INFO",
         "max_parallel": 4, "limit_down": 0, "limit_up": 0,          # souběžné přenosy; omezení v kB/s (0 = bez omezení)
@@ -181,27 +172,15 @@ class Config:
         tmp.replace(self.file)
 
     @property
-    def authority(self):
-        return self.data["authority"] or f"https://login.microsoftonline.com/{self.data['tenant']}/oauth2/v2.0"
-
-    @property
     def root(self):
         return Path(self.data["sync_dir"]).expanduser()
 
 
-PROVIDER_NAMES = {"onedrive": "OneDrive", "pcloud": "pCloud"}
-
+PROVIDER_NAMES = {"gdrive": "Disk Google"}
 
 def migrate_legacy():
-    """pCloud Klient převezme přihlášení a stav z dřívější verze, kde pCloud běžel jako druhý účet OneDrive Klienta."""
-    if BRAND["id"] != "pcloud" or (CONF_DIR / "config.json").exists() or not LEGACY_PCLOUD_DIR.exists():
-        return False
-    import shutil
-    shutil.copytree(LEGACY_PCLOUD_DIR, CONF_DIR, dirs_exist_ok=True)
-    return True
+    pass
 
-
-# ---------------------------------------------------------------- OAuth2
 def _b64u(b):
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
@@ -224,7 +203,7 @@ def _form_post(url, data, timeout=30):
         raise NetError(str(getattr(e, "reason", e))) from None
 
 
-PAGE = ("<!doctype html><meta charset=utf-8><title>OneDrive Klient</title>"
+PAGE = ("<!doctype html><meta charset=utf-8><title>GDrive Klient</title>"
         "<body style='font-family:sans-serif;background:#1b1f24;color:#e6edf3;text-align:center;padding-top:15vh'>"
         "<h1>{h}</h1><p>{p}</p>")
 
@@ -236,7 +215,7 @@ class _Callback(http.server.BaseHTTPRequestHandler):
             self.server.result = q
             self.server.done.set()
             body = PAGE.format(h="Přihlášení dokončeno", p="Toto okno můžeš zavřít.") if "code" in q else \
-                PAGE.format(h="Přihlášení selhalo", p=q.get("error_description", q.get("error", "")))
+                PAGE.format(h="Přihlášení selhalo", p="Přístup nebyl udělen.")
             code = 200
         else:
             body, code = "", 404
@@ -281,53 +260,35 @@ class Auth:
             json.dump(self.tok, f)
         tmp.replace(self.file)
 
+    def credentials(self):
+        path = self.cfg.dir / "client_secret.json"
+        if path.is_file():
+            try:
+                value = json.loads(path.read_text(encoding="utf-8-sig"))["installed"]
+                if not value["client_id"].endswith(".apps.googleusercontent.com"):
+                    raise ValueError()
+                return {k:value[k] for k in ("client_id","client_secret") if value.get(k)}
+            except (KeyError,ValueError,TypeError):
+                raise AuthError("Vyber JSON typu Desktop app z Google Cloud.")
+        return {"client_id": DEFAULT_CLIENT_ID}
+
     def _cid(self):
-        """Vlastní ID z nastavení; jinak ID, se kterým vznikl uložený token (starší tokeny: původní ID), jinak výchozí."""
-        if self.cfg["client_id"]:
-            return self.cfg["client_id"]
-        if self.tok.get("client_id"):
-            return self.tok["client_id"]
-        return LEGACY_CLIENT_ID if self.tok.get("refresh_token") else DEFAULT_CLIENT_ID
-
-    def begin_native(self):
-        """Začátek přihlášení ve vestavěném okně (bez vlastní registrace): vrátí URL stránky Microsoftu."""
-        verifier = _b64u(secrets.token_bytes(48))
-        state = _b64u(secrets.token_bytes(12))
-        url = self.cfg.authority + "/authorize?" + urllib.parse.urlencode({
-            "client_id": self._cid(), "response_type": "code", "redirect_uri": NATIVE_REDIRECT,
-            "response_mode": "query", "scope": SCOPES, "state": state,
-            "code_challenge": _b64u(hashlib.sha256(verifier.encode()).digest()),
-            "code_challenge_method": "S256", "prompt": "select_account"})
-        return {"url": url, "verifier": verifier, "state": state}
-
-    def finish_native(self, flow, redirected_url):
-        """Dokončení: z adresy, na kterou Microsoft přesměroval, vezme kód a vymění ho za tokeny."""
-        q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(redirected_url).query).items()}
-        if "error" in q:
-            raise AuthError(q.get("error_description") or q["error"])
-        if q.get("state") != flow["state"]:
-            raise AuthError("Neplatná odpověď přihlášení (state)")
-        if "code" not in q:
-            raise AuthError("Odpověď neobsahuje kód")
-        with self.lock:
-            self._store(_form_post(self.cfg.authority + "/token", {
-                "client_id": self._cid(), "grant_type": "authorization_code", "code": q["code"],
-                "redirect_uri": NATIVE_REDIRECT, "code_verifier": flow["verifier"], "scope": SCOPES}))
+        return self.credentials()["client_id"]
 
     def login(self, open_url, timeout=300, cancel=None):
         """Authorization Code + PKCE, přesměrování na http://localhost:<port> (kód zachytí lokální server)."""
-        cid = self.cfg["client_id"] or DEFAULT_CLIENT_ID
+        cid = self._cid()
         verifier = _b64u(secrets.token_bytes(48))
         challenge = _b64u(hashlib.sha256(verifier.encode()).digest())
         state = _b64u(secrets.token_bytes(12))
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Callback)
         srv.done, srv.result = threading.Event(), None
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        redirect = f"http://localhost:{srv.server_address[1]}"
-        url = self.cfg.authority + "/authorize?" + urllib.parse.urlencode({
+        redirect = f"http://127.0.0.1:{srv.server_address[1]}/"
+        url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
             "client_id": cid, "response_type": "code", "redirect_uri": redirect,
-            "response_mode": "query", "scope": SCOPES, "state": state,
-            "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"})
+            "access_type": "offline", "scope": SCOPES, "state": state,
+            "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "consent select_account"})
         try:
             open_url(url)
             t0 = time.time()
@@ -343,9 +304,12 @@ class Auth:
         if "error" in r:
             raise AuthError(r.get("error_description") or r["error"])
         with self.lock:
-            self._store(_form_post(self.cfg.authority + "/token", {
-                "client_id": cid, "grant_type": "authorization_code", "code": r["code"],
-                "redirect_uri": redirect, "code_verifier": verifier, "scope": SCOPES}), cid)
+            result = _form_post("https://oauth2.googleapis.com/token", {
+                **self.credentials(), "grant_type": "authorization_code", "code": r["code"],
+                "redirect_uri": redirect, "code_verifier": verifier})
+            if not result.get("refresh_token"):
+                raise AuthError("Google neudělil přístup na pozadí. Přihlas se znovu.")
+            self._store(result,cid)
 
     def access_token(self):
         with self.lock:
@@ -354,9 +318,9 @@ class Auth:
             rt = self.tok.get("refresh_token")
             if not rt:
                 raise AuthError("Nepřihlášeno", reauth=True)
-            self._store(_form_post(self.cfg.authority + "/token", {
-                "client_id": self._cid(), "grant_type": "refresh_token",
-                "refresh_token": rt, "scope": SCOPES}))
+            self._store(_form_post("https://oauth2.googleapis.com/token", {
+                **self.credentials(), "grant_type": "refresh_token",
+                "refresh_token": rt}))
             return self.tok["access_token"]
 
     def invalidate(self):
@@ -364,223 +328,6 @@ class Auth:
 
 
 # ---------------------------------------------------------------- Graph API
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a, **k):
-        return None
-
-
-_opener = urllib.request.build_opener(_NoRedirect)
-
-
-def _errmsg(payload):
-    try:
-        e = json.loads(payload)["error"]
-        return e.get("message", ""), e.get("code", "")
-    except (ValueError, KeyError, TypeError):
-        return payload[:200].decode(errors="replace") if payload else "", ""
-
-
-class Graph:
-    small_max = 4_000_000          # limit jednoduchého nahrání
-    chunk = 32 * 327680            # násobek 320 KiB (požadavek Graph)
-
-    def __init__(self, cfg, auth):
-        self.cfg, self.auth = cfg, auth
-
-    def _url(self, p):
-        return p if p.startswith("http") else self.cfg["graph"] + p
-
-    def req(self, method, url, body=None, headers=None, auth=True):
-        url = self._url(url)
-        h = dict(headers or {})
-        data = body
-        if isinstance(body, (dict, list)):
-            data = json.dumps(body).encode()
-            h["Content-Type"] = "application/json"
-        for attempt in range(6):
-            if auth:
-                h["Authorization"] = "Bearer " + self.auth.access_token()
-            rq = urllib.request.Request(url, data, h, method=method)
-            try:
-                r = _opener.open(rq, timeout=60)
-                status, hdr, payload = r.status, r.headers, r.read()
-            except urllib.error.HTTPError as e:
-                status, hdr, payload = e.code, e.headers, e.read()
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
-                if attempt < 3:
-                    time.sleep(2 ** attempt)
-                    continue
-                raise NetError(str(getattr(e, "reason", e))) from None
-            if status in (429, 502, 503, 504) and attempt < 5:
-                try:
-                    wait = int(hdr.get("Retry-After", 2 ** attempt))
-                except ValueError:
-                    wait = 2 ** attempt
-                time.sleep(min(wait, 60))
-                continue
-            if status == 401 and auth and attempt < 2:
-                self.auth.invalidate()
-                continue
-            log.debug("%s %s → %s", method, url.split("?")[0][:140], status)
-            return status, hdr, payload
-        raise NetError("Příliš mnoho pokusů")
-
-    def j(self, method, url, body=None, ok=(200, 201, 202, 204), **kw):
-        st, _, p = self.req(method, url, body, **kw)
-        if st not in ok:
-            msg, code = _errmsg(p)
-            raise GraphError(st, msg, code)
-        return json.loads(p) if p else {}
-
-    # --- informace
-    def me(self):
-        return self.j("GET", "/me")
-
-    def drive(self):
-        return self.j("GET", "/me/drive")
-
-    def root_id(self):
-        return self.j("GET", "/me/drive/root")["id"]
-
-    def root_folders(self):
-        return self.child_folders("")
-
-    def child_folders(self, rel=""):
-        base = f"/me/drive/root:/{urllib.parse.quote(rel)}:/children" if rel else "/me/drive/root/children"
-        out, url = [], base + "?$select=id,name,folder&$top=200"
-        while url:
-            d = self.j("GET", url)
-            out += [x["name"] for x in d.get("value", []) if "folder" in x]
-            url = d.get("@odata.nextLink")
-        return sorted(out, key=str.lower)
-
-    def by_path(self, rel):
-        st, _, p = self.req("GET", f"/me/drive/root:/{urllib.parse.quote(rel)}")
-        if st == 404:
-            return None
-        if st != 200:
-            raise GraphError(st, *_errmsg(p))
-        return json.loads(p)
-
-    def share_link(self, item_id):
-        for scope in ("anonymous", "organization"):
-            st, _, p = self.req("POST", f"/me/drive/items/{item_id}/createLink", {"type": "view", "scope": scope})
-            if st in (200, 201):
-                return json.loads(p)["link"]["webUrl"]
-        raise GraphError(st, *_errmsg(p))
-
-    def web_url(self, item_id):
-        return self.j("GET", f"/me/drive/items/{item_id}?$select=webUrl")["webUrl"]
-
-    # --- delta
-    def delta(self, link=None):
-        url, items = link or "/me/drive/root/delta", []
-        while True:
-            st, _, p = self.req("GET", url)
-            if st == 410:
-                raise ResyncRequired()
-            if st != 200:
-                raise GraphError(st, *_errmsg(p))
-            d = json.loads(p)
-            items += d.get("value", [])
-            if d.get("@odata.nextLink"):
-                url = d["@odata.nextLink"]
-                continue
-            return items, d.get("@odata.deltaLink")
-
-    # --- přenosy
-    def download(self, item_id, dest, progress=None, limiter=None):
-        st, hdr, p = self.req("GET", f"/me/drive/items/{item_id}/content")
-        if st == 200:
-            Path(dest).write_bytes(p)
-            if progress:
-                progress(len(p))
-            return
-        if st not in (301, 302, 303, 307, 308):
-            raise GraphError(st, *_errmsg(p))
-        loc = hdr["Location"]
-        for attempt in range(3):
-            try:
-                done = 0
-                step = 64 * 1024 if (limiter is not None and limiter.rate) else 256 * 1024
-                with urllib.request.urlopen(urllib.request.Request(loc), timeout=60) as r, open(dest, "wb") as f:
-                    while True:
-                        b = r.read(step)
-                        if not b:
-                            break
-                        if limiter is not None:
-                            limiter.consume(len(b))
-                        f.write(b)
-                        done += len(b)
-                        if progress:
-                            progress(done)
-                return
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
-                if attempt == 2:
-                    raise NetError(str(getattr(e, "reason", e))) from None
-                time.sleep(2 ** attempt)
-
-    def upload(self, rel, local, progress=None, limiter=None):
-        size = os.path.getsize(local)
-        qp = urllib.parse.quote(rel)
-        if size <= self.small_max:
-            if limiter is not None:
-                limiter.consume(size)
-            item = self.j("PUT", f"/me/drive/root:/{qp}:/content?@microsoft.graph.conflictBehavior=replace",
-                          Path(local).read_bytes(), ok=(200, 201),
-                          headers={"Content-Type": "application/octet-stream"})
-            if progress:
-                progress(size, size)
-            return item
-        s = self.j("POST", f"/me/drive/root:/{qp}:/createUploadSession",
-                   {"item": {"@microsoft.graph.conflictBehavior": "replace"}})
-        sent = 0
-        chunk_size = self.chunk
-        if limiter is not None and limiter.rate:       # při omezení posílat menší části (násobky 320 KiB)
-            chunk_size = max(327680, min(chunk_size, (limiter.rate // 327680) * 327680))
-        with open(local, "rb") as f:
-            while sent < size:
-                chunk = f.read(chunk_size)
-                if limiter is not None:
-                    limiter.consume(len(chunk))
-                end = sent + len(chunk) - 1
-                st, _, p = self.req("PUT", s["uploadUrl"], chunk, auth=False, headers={
-                    "Content-Range": f"bytes {sent}-{end}/{size}", "Content-Type": "application/octet-stream"})
-                if st in (200, 201):
-                    if progress:
-                        progress(size, size)          # poslední část: dokončeno
-                    return json.loads(p)
-                if st != 202:
-                    raise GraphError(st, *_errmsg(p))
-                sent = end + 1
-                if progress:
-                    progress(sent, size)
-        raise GraphError(0, "Nahrávání neskončilo")
-
-    def mkdir(self, rel):
-        parent, _, name = rel.rpartition("/")
-        url = f"/me/drive/root:/{urllib.parse.quote(parent)}:/children" if parent else "/me/drive/root/children"
-        st, _, p = self.req("POST", url, {"name": name, "folder": {}, "@microsoft.graph.conflictBehavior": "fail"})
-        if st == 409:
-            item = self.by_path(rel)
-            if item:
-                return item
-        if st not in (200, 201):
-            raise GraphError(st, *_errmsg(p))
-        return json.loads(p)
-
-    def move(self, item_id, name, parent_id):
-        """Přejmenuje nebo přesune položku na serveru (bez nového nahrávání obsahu)."""
-        return self.j("PATCH", f"/me/drive/items/{item_id}",
-                      {"name": name, "parentReference": {"id": parent_id}}, ok=(200,))
-
-    def delete(self, item_id):
-        st, _, p = self.req("DELETE", f"/me/drive/items/{item_id}")
-        if st not in (200, 204, 404):
-            raise GraphError(st, *_errmsg(p))
-
-
-# ---------------------------------------------------------------- pomocné funkce
 def parse_ts(s):
     if not s:
         return None
@@ -763,22 +510,12 @@ class ConflictStore:
 
 
 def make_auth(cfg):
-    """Přihlášení podle poskytovatele účtu."""
-    if cfg["provider"] == "pcloud":
-        from odpcloud import PCloudAuth
-        return PCloudAuth(cfg)
     return Auth(cfg)
 
+def make_backend(cfg,auth):
+    from drive import GoogleDrive
+    return GoogleDrive(cfg,auth)
 
-def make_backend(cfg, auth):
-    """Klient serveru podle poskytovatele účtu (stejné rozhraní: delta, download, upload, mkdir, move, delete…)."""
-    if cfg["provider"] == "pcloud":
-        from odpcloud import PCloudClient
-        return PCloudClient(cfg, auth)
-    return Graph(cfg, auth)
-
-
-# ---------------------------------------------------------------- synchronizační engine
 class Engine:
     def __init__(self, cfg, auth, graph=None, log=None, on_active=None, on_event=None,
                  on_transfer=None, on_plan=None):
@@ -925,6 +662,10 @@ class Engine:
         self.on_plan(dict(self.plan))
         self.cfg.root.mkdir(parents=True, exist_ok=True)
         self._load()
+        self.g.account_guard(self.root_id)
+        if self.root_id and not any(self.cfg.root.iterdir()) and self.items:
+            self.reset()
+            self._load()
         if not self.root_id:
             self.root_id = self.g.root_id()
             self.setmeta("root_id", self.root_id)
@@ -936,7 +677,8 @@ class Engine:
             delta, new_link = self.g.delta(None)
         try:
             ok = self._apply_remote(delta, full=link is None)
-            ok &= self._push_local()
+            if ok and not self.stats["aborted"]:
+                ok = self._push_local()
             if ok and new_link:
                 self.setmeta("delta_link", new_link)
         finally:
@@ -976,6 +718,8 @@ class Engine:
             row.update(parent_id=d["parentReference"]["id"], name=d["name"],
                        is_dir=1 if "folder" in d else 0, size=d.get("size", 0))
             self.items[i] = row
+        if self.g.snapshot:
+            full = True
         if full:
             deleted += [i for i in self.items if i not in seen and i not in changed]
         dels = [i for i in dict.fromkeys(deleted) if i in self.items and i not in changed]
@@ -1206,16 +950,18 @@ class Engine:
             rel = stack.pop()
             try:
                 entries = list(os.scandir(root / rel if rel else root))
-            except OSError:
-                continue
+            except OSError as exc:
+                raise NetError("Nelze číst místní složku, synchronizace pozastavena.") from exc
             for e in entries:
                 r = f"{rel}/{e.name}" if rel else e.name
-                if ignored(e.name) or e.is_symlink():
+                if e.is_symlink():
+                    raise NetError("Symbolický odkaz v synchronizované složce: " + r)
+                if ignored(e.name):
                     continue
                 if bad_name(e.name):
                     if r not in self.warned:
                         self.warned.add(r)
-                        self._hist("error", r, 0, "Název není na OneDrive povolen, přeskočeno")
+                        self._hist("error", r, 0, "Název není na Disku Google povolen, přeskočeno")
                     continue
                 if self.excluded(r):
                     continue
@@ -1226,8 +972,8 @@ class Engine:
                     elif e.is_file(follow_symlinks=False):
                         st = e.stat(follow_symlinks=False)
                         out[r] = (False, st.st_size, st.st_mtime_ns)
-                except OSError:
-                    pass
+                except OSError as e:
+                    raise NetError("Nelze přečíst položku "+r) from e
         return out
 
     def _tracked(self):
@@ -1354,6 +1100,8 @@ class Engine:
                     if p.rpartition("/")[0] in missing:
                         continue
                     try:
+                        if self.items[path2id[p]]["is_dir"]:
+                            self.g.verify_folder(path2id[p], {path2id[x] for x in missing if x.startswith(p + "/")})
                         self.g.delete(path2id[p])
                     except GraphError as e:
                         ok = False
@@ -1362,7 +1110,7 @@ class Engine:
                     for q in [q for q in path2id if q == p or q.startswith(p + "/")]:
                         self.drop(path2id[q])
                     self.stats["deleted"] += 1
-                    self._hist("del", p, 0, "Smazáno na OneDrive")
+                    self._hist("del", p, 0, "Smazáno na Disku Google")
         # 5) nahrání (paralelně)
         ups = []
         for p in sorted(local, key=lambda x: (x.count("/"), x)):

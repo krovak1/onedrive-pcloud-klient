@@ -344,7 +344,7 @@ class Ctl(QObject):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.cfg.dir)))
 
     def open_web(self):
-        QDesktopServices.openUrl(QUrl("https://onedrive.live.com"))
+        QDesktopServices.openUrl(QUrl("https://drive.google.com/"))
 
     def sync_now(self):
         self.worker.wake()
@@ -373,8 +373,8 @@ class Ctl(QObject):
         if getattr(sys, "frozen", False):                       # zabalená aplikace (PyInstaller)
             return f'"{sys.executable}"'
         if IS_WIN:
-            return f'"{sys.executable}" "{Path(__file__).resolve().with_name("pcloud-klient.py" if BRAND["id"] == "pcloud" else "onedrive-native.py")}"'
-        return shutil.which(BRAND["cmd"]) or f"python3 {Path(__file__).resolve().with_name(BRAND['cmd'] + '.py' if BRAND['id'] == 'pcloud' else 'onedrive-native.py')}"
+            return f'"{sys.executable}" "{Path(__file__).resolve().with_name("pcloud-klient.py" if BRAND["id"] == "pcloud" else "gdrive-klient.py")}"'
+        return shutil.which(BRAND["cmd"]) or f"python3 {Path(__file__).resolve().with_name(BRAND['cmd'] + '.py' if BRAND['id'] == 'pcloud' else 'gdrive-klient.py')}"
 
     def _autostart_file(self):
         return AUTOSTART
@@ -425,43 +425,6 @@ class Ctl(QObject):
     def set_log_level(self, level):
         self.cfg["log_level"] = level
         setup_logging(self.cfg.dir, level)
-
-    def login_pcloud(self, email, password, cb, code=""):
-        def finished(res, err):
-            ok = not err
-            if ok:
-                self.auth_changed.emit()
-                self.worker.wake()
-            cb(ok, err)
-        self.login_thread = P.Task(lambda: self.auth.login(email, password, code))
-        self.login_thread.result.connect(finished)
-        self.login_thread.start()
-
-    def login_pcloud_web(self, cid, parent, cb):
-        """Přihlášení přes web pCloudu: OAuth v systémovém prohlížeči (vlastní nebo vestavěné ID aplikace)."""
-        from odpcloud import DEFAULT_CLIENT_ID
-        if cid:
-            self.cfg["pcloud_client_id"] = cid
-        if not (cid or DEFAULT_CLIENT_ID):
-            if not P.HAVE_WEB:
-                cb(False, "Chybí vestavěný prohlížeč (python3-pyqt6-webengine).")
-                return
-            ok = P.PCloudWebDialog(self.auth, parent).exec()
-            if ok:
-                self.auth_changed.emit()
-                self.worker.wake()
-            cb(bool(ok), "" if ok else "Přihlášení bylo zrušeno.")
-            return
-
-        def finished(ok, msg):
-            if ok:
-                self.auth_changed.emit()
-                self.worker.wake()
-            cb(ok, msg)
-        self.login_thread = P.LoginThread(self.auth)
-        self.login_thread.url.connect(lambda u: QDesktopServices.openUrl(QUrl(u)))
-        self.login_thread.result.connect(finished)
-        self.login_thread.start()
 
     def login(self, cid, parent, cb):
         def finished(ok, msg):

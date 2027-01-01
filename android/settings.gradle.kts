@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "CloudKlient"
+rootProject.name = "GDriveKlient"
 include(":app")

@@ -226,7 +226,7 @@ fun Card(modifier: Modifier = Modifier, click: (() -> Unit)? = null, content: @C
 /** Náhled: obrázek z cloudu, nebo barevná dlaždice s ikonou typu. */
 @Composable
 fun Thumb(i: Item, modifier: Modifier, corner: Dp, px: Int = 360, icon: Float = .5f) {
-    val pic = i.media || i.kind == Core.PDF && Cloud.now.id == "od"
+    val pic = i.media || i.kind == Core.PDF
     Box(modifier.clip(RoundedCornerShape(corner)).background(kindBrush(i.kind)), contentAlignment = Alignment.Center) {
         Icon(kindIcon(i.kind), null, Modifier.fillMaxSize(icon), tint = Color.White.copy(if (pic) .5f else .95f))
         if (pic) AsyncImage(ImageRequest.Builder(LocalContext.current).data(if (i.kind == Core.PHOTO) Files.picture(i, px) else App.thumb(i, px)).size(px).crossfade(120).build(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -334,24 +334,6 @@ private fun SearchResults() {
 }
 
 // ============================================================ přihlášení, zámek, pád
-object Login {
-    var busy by mutableStateOf(false)
-    @Volatile private var stop = false
-    fun cancel() { stop = true }
-    fun start(open: (String) -> Unit, done: () -> Unit) {
-        if (busy) return
-        busy = true; stop = false
-        LoginService.start()
-        App.scope.launch {
-            try {
-                Cloud.now.login({ u -> App.ui { open(u) } }, { stop })
-                App.ui { Sync.expired = false; done() }
-                launchQuiet { Sync.run() }
-            } catch (e: Exception) { if (!stop) Msg.error(e) } finally { App.ui { busy = false }; LoginService.stop() }
-        }
-    }
-}
-
 @Composable
 private fun LoginScreen(act: MainActivity, done: () -> Unit) = Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
     val t = Cloud.now.title
@@ -363,12 +345,39 @@ private fun LoginScreen(act: MainActivity, done: () -> Unit) = Column(Modifier.f
             Row(Modifier.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) { Icon(i, null, tint = Accent); Text(s, Modifier.padding(start = 14.dp), fontSize = 14.sp) }
         }
     }
-    if (Login.busy) {
-        CircularProgressIndicator(Modifier.padding(top = 24.dp))
-        Text("Dokončete přihlášení v prohlížeči.", Modifier.padding(top = 12.dp))
-        TextButton(onClick = { Login.cancel() }) { Text("Zrušit") }
-    } else Button(onClick = { Login.start({ u -> try { act.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))) } catch (_: Exception) { Login.cancel(); Msg.show("V telefonu není prohlížeč.") } }, done) }, Modifier.padding(top = 24.dp).height(50.dp)) { Text("Přihlásit se k $t", fontSize = 16.sp) }
-    Text("Přihlašujete se přímo na stránce $t. Heslo aplikace neuvidí, přihlášení zůstává zašifrované v telefonu.", color = Dim, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp).widthIn(max = 420.dp))
+    val auth = com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(act)
+    var busy by remember { mutableStateOf(false) }
+    fun accept(result: com.google.android.gms.auth.api.identity.AuthorizationResult) {
+        App.run {
+            try {
+                Drive.connect(result.accessToken ?: throw CloudError("Přístup k Disku nebyl udělen."))
+                App.ui { Sync.expired = false; done() }
+                Sync.run()
+            } finally { App.ui { busy = false } }
+        }
+    }
+    val prompt = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()
+    ) { r ->
+        busy = false
+        if (r.resultCode == android.app.Activity.RESULT_OK && r.data != null) {
+            try { accept(auth.getAuthorizationResultFromIntent(r.data!!)) }
+            catch (e: Exception) { Msg.error(e) }
+        }
+    }
+    Button(onClick = {
+        busy = true
+        auth.authorize(Drive.authRequest()).addOnSuccessListener { result ->
+            try {
+                val pi = result.pendingIntent
+                if (pi == null) accept(result)
+                else prompt.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+            } catch (e: Exception) { busy = false; Msg.error(e) }
+        }.addOnFailureListener { busy = false; Msg.error(it) }
+    }, enabled = !busy, modifier = Modifier.padding(top = 24.dp).height(50.dp)) {
+        Text(if (busy) "Připojuji…" else "Přihlásit se přes Google", fontSize = 16.sp)
+    }
+    Text("Účet vyberete v dialogu Google. Heslo aplikace neuvidí, přihlášení zůstává zašifrované v telefonu.", color = Dim, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp).widthIn(max = 420.dp))
 }
 
 @Composable

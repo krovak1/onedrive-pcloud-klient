@@ -313,7 +313,7 @@ fun SettingsScreen(act: MainActivity) = Surface(Modifier.fillMaxSize(), color = 
             }
             Sect("O aplikaci") {
                 Text(stringResource(R.string.app_name) + " " + BuildConfig.VERSION_NAME, fontWeight = FontWeight.SemiBold)
-                Note("Neoficiální aplikace Marka Chromého, není od ${if (Cloud.now.id == "od") "Microsoftu" else "pCloudu"}. Komunikuje jen přímo s cloudem, bez reklam a bez sledování.")
+                Note("Neoficiální aplikace Marka Chromého, není od Googlu. Komunikuje jen přímo s cloudem, bez reklam a bez sledování.")
                 OutlinedButton(onClick = { runCatching { act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/krovak1/onedrive-pcloud-klient"))) } }) { Text("Web projektu") }
             }
         }

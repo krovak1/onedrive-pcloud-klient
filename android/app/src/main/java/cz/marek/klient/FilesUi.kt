@@ -261,10 +261,7 @@ private fun ShareDialog(i: Item) {
             Text(i.name, color = Dim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (url.isEmpty()) {
                 if (Cloud.now.canEditLink) Chips(listOf("0" to "Jen prohlížet", "1" to "Může upravovat"), if (edit) "1" else "0") { edit = it == "1" }
-                Text("Platnost", fontSize = 13.sp, color = Dim)
-                Chips(listOf("0" to "Bez omezení", "1" to "Den", "7" to "Týden", "30" to "Měsíc"), days) { days = it }
-                OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Heslo (nepovinné)") })
-                Text(if (od) "Kdo má odkaz, soubor uvidí. Platnost a heslo dovolí Microsoft jen předplatitelům Microsoft 365." else "Kdo má odkaz, soubor uvidí. Heslo dovolí pCloud jen předplatitelům.", fontSize = 12.sp, lineHeight = 16.sp, color = Dim)
+                Text("Odkaz zpřístupní položku komukoli, kdo jej má. Při povolení úprav ji může také změnit.", fontSize = 12.sp, lineHeight = 16.sp, color = Dim)
             } else {
                 Text(url, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Surface2).padding(12.dp), fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(onClick = { Files.shareText(c, url) }) { Text("Poslat") }; OutlinedButton(onClick = { clip(c, url) }) { Text("Kopírovat") } }
@@ -356,7 +353,7 @@ fun SharedTab() {
 @Composable
 private fun LinkDialog() {
     var u by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = { Ui.dialog = null }, title = { Text("Otevřít sdílený odkaz") }, text = { Column { Text("Vložte odkaz OneDrive, který vám někdo poslal. Zůstane v seznamu Se mnou.", fontSize = 13.sp, color = Dim); OutlinedTextField(u, { u = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("Odkaz") }) } },
+    AlertDialog(onDismissRequest = { Ui.dialog = null }, title = { Text("Otevřít sdílený odkaz") }, text = { Column { Text("Vložte odkaz Disku Google, který vám někdo poslal. Zůstane v seznamu Se mnou.", fontSize = 13.sp, color = Dim); OutlinedTextField(u, { u = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("Odkaz") }) } },
         confirmButton = { Button(enabled = u.trim().startsWith("https://"), onClick = { Ui.dialog = null; App.run { val i = Cloud.now.openLink(u.trim()); Db.link(i); App.ui { if (i.dir) Nav.open(i) else openItem(i, listOf(i)) } } }) { Text("Otevřít") } }, dismissButton = { TextButton(onClick = { Ui.dialog = null }) { Text("Zrušit") } })
 }
 

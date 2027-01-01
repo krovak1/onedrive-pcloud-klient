@@ -1,0 +1,50 @@
+name: GDrive desktop beta
+on:
+  push:
+    branches: [gdrive]
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install requests
+          python -m unittest discover -s tests -v
+          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz | tar xz -C "$RUNNER_TEMP" nfpm
+          PATH="$RUNNER_TEMP:$PATH" bash packaging/desktop.sh
+          mkdir -p windows/runtime
+          curl -fsSL https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip -o python.zip
+          unzip -q python.zip -d windows/runtime
+          pip install --only-binary=:all: --platform win_amd64 --python-version 312 'PyQt6==6.8.1' 'PyQt6-Qt6==6.8.2' requests --target windows/runtime --no-compile
+          printf 'python312.zip\n.\n../src\nimport site\n' >windows/runtime/python312._pth
+          mkdir windows/src
+          cp src/*.py windows/src/
+          cp LICENSE README.md packaging/diagnostika.cmd windows/
+          GOOS=windows GOARCH=amd64 go build -ldflags '-s -w -H windowsgui' -o windows/GDrive-Klient.exe packaging/launcher.go
+          (cd windows && zip -qr ../dist/GDrive-Klient-1.0.0-beta.1-Windows-x64.zip .)
+          (cd dist && sha256sum *.zip *.deb *.rpm >SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: dist/
+  beta:
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create gdrive-v1.0.0-beta.1 dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title 'GDrive Klient 1.0.0 beta 1 – Linux a Windows' --notes 'Testovací klient Disku Google. Přístup může být omezen na testery nebo vyžadovat registraci OAuth. Živé přihlášení zatím neověřeno. Vyzkoušejte nejprve s testovacím účtem a prázdnou složkou. Synchronizace je obousměrná včetně mazání. Nativní dokumenty Google a týmové disky se nesynchronizují.'

@@ -12,24 +12,18 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 1
+        versionName = "1.0.0-beta.1"
     }
 
     // Dvě samostatné aplikace z jednoho kódu, stejně jako OneDrive Klient a pCloud Klient pro počítač.
     flavorDimensions += "cloud"
     productFlavors {
-        create("onedrive") {
+        create("gdrive") {
             dimension = "cloud"
-            applicationId = "cz.marek.onedriveklient"
-            buildConfigField("String", "CLOUD", "\"od\"")
-            manifestPlaceholders["schema"] = "onedriveklient"
-        }
-        create("pcloud") {
-            dimension = "cloud"
-            applicationId = "cz.marek.pcloudklient"
-            buildConfigField("String", "CLOUD", "\"pc\"")
-            manifestPlaceholders["schema"] = "pcloudklient"
+            applicationId = "cz.marek.gdriveklient"
+            buildConfigField("String", "CLOUD", "\"gd\"")
+            manifestPlaceholders["schema"] = "gdriveklient"
         }
     }
 
@@ -52,7 +46,7 @@ android {
         release {
             buildConfigField("boolean", "ZKOUSKA", "false")
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName(if (ks.isNotEmpty()) "vlastni" else "debug")
+            if (ks.isNotEmpty()) signingConfig = signingConfigs.getByName("vlastni")
         }
     }
     compileOptions {
@@ -82,6 +76,7 @@ android {
 }
 
 dependencies {
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")

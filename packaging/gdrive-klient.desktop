@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GDrive Klient
+Comment=Obousměrná synchronizace s Diskem Google
+Exec=gdrive-klient
+Icon=gdrive-klient
+Categories=Network;FileTransfer;
+Terminal=false

@@ -1,0 +1,9 @@
+__pycache__/
+.gradle/
+.kotlin/
+build/
+*.jks
+*.p12
+*.json
+local.properties
+dist/
