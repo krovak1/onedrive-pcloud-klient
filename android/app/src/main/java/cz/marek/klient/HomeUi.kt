@@ -113,7 +113,7 @@ private fun StorageCard() {
 }
 
 /** Zapne zálohu: postupně se zeptá na fotky, oznámení a běh na pozadí. */
-fun backupOn(act: MainActivity) = act.withMedia { App.prefs.put("zaloha", true); act.askNext(); App.run { Backup.plan(); Backup.now(true) }; Msg.show("Automatické nahrávání je zapnuté.") }
+fun backupOn(act: MainActivity) = act.withMedia { App.prefs.put("zaloha", true); act.askNext(); App.run { Backup.reschedule() }; Msg.show("Automatické nahrávání je zapnuté.") }
 
 @Composable
 private fun BackupCard(act: MainActivity) {
@@ -125,7 +125,7 @@ private fun BackupCard(act: MainActivity) {
             Icon(if (!on) Icons.Default.CloudOff else if (s.running) Icons.Default.CloudUpload else if ((left ?: 0) > 0 || err.isNotEmpty()) Icons.Default.CloudQueue else Icons.Default.CloudDone, null, Modifier.size(28.dp), tint = if (!on) Dim else if (err.isNotEmpty() && !s.running) Bad else Accent)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(if (!on) "Automatické nahrávání je vypnuté" else if (s.running) "Nahrává se ${s.done + 1} z ${s.total}" else if ((left ?: 0) > 0) "Čeká " + Core.plural(left!!, "soubor", "soubory", "souborů") else "Všechno je nahrané", fontWeight = FontWeight.SemiBold)
-                Text(if (!on) "Nové fotky a videa se budou samy nahrávat do ${Cloud.now.title}." else if (s.running) s.name else err.ifEmpty { if ((left ?: 0) > 0) (if (Backup.liveRules().filter { it.on }.all { it.wifi }) "Nahrají se přes Wi-Fi." else "Nahrají se, jakmile bude připojení.") else App.prefs.live { long("zaloha_kdy") }.let { if (it > 0) "Naposledy " + Core.time(it) else "Hotovo" } }, fontSize = 12.sp, lineHeight = 16.sp, color = Dim, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(if (!on) "Nové fotky a videa se budou samy nahrávat do ${Cloud.now.title}." else if (s.running) s.name else err.ifEmpty { if ((left ?: 0) > 0) (if (Backup.liveRules().wifiOnly()) "Nahrají se přes Wi-Fi." else "Nahrají se, jakmile bude připojení.") else App.prefs.live { long("zaloha_kdy") }.let { if (it > 0) "Naposledy " + Core.time(it) else "Hotovo" } }, fontSize = 12.sp, lineHeight = 16.sp, color = Dim, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             if (!on) Button(onClick = { backupOn(act) }) { Text("Zapnout") } else if (!s.running && (left ?: 0) > 0) TextButton(onClick = { App.run { Backup.now() } }) { Text("Teď") }
         }
@@ -288,7 +288,13 @@ fun SettingsScreen(act: MainActivity) = Surface(Modifier.fillMaxSize(), color = 
             }
             BackupSection(act)
             Sect("Přenosy") {
-                Toggle("Nahrávat a stahovat jen přes Wi-Fi", "prenosy_wifi", false) { App.run { Jobs.start() } }
+                Toggle("Ruční přenosy jen přes Wi-Fi", "prenosy_wifi", false, "Automatické zálohy mají vlastní nastavení sítě u každého pravidla.") { App.run { Jobs.start(changed = true) } }
+                Backup.liveRules().firstOrNull { it.id == "fotky" && it.media }?.let { rule ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Záloha fotek přes mobilní data", Modifier.weight(1f), fontSize = 14.sp)
+                        Switch(!rule.wifi, { enabled -> Backup.save(rule.copy(wifi = !enabled)) })
+                    }
+                }
                 Toggle("Offline soubory jen přes Wi-Fi", "offline_wifi", false)
                 val bad = remember(Free.reload) { Needs.all().count { it.ok != true } }
                 Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text("Povolení a běh na pozadí", fontSize = 14.sp); Note(if (bad == 0) "Všechno je v pořádku" else "Zbývá vyřešit: $bad") }; OutlinedButton(onClick = { Nav.settings = false; Nav.page = "povoleni" }) { Text(if (bad == 0) "Ukázat" else "Vyřešit") } }

@@ -103,7 +103,7 @@ fun Root(act: MainActivity) {
             }
         }
         Box(Modifier.fillMaxSize()) {
-            Files.opening?.let { (name, part) ->
+            Files.opening.collectAsState().value?.let { (name, part) ->
                 AlertDialog(onDismissRequest = {}, title = { Text("Stahuje se") }, text = { Column { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis); LinearProgressIndicator({ part }, Modifier.fillMaxWidth().padding(top = 14.dp)) } }, confirmButton = { TextButton(onClick = { Files.cancelOpen = true }) { Text("Zrušit") } })
             }
             Msg.text?.let { m ->

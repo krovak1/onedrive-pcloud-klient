@@ -9,9 +9,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
@@ -23,7 +22,8 @@ object Files {
     private val open get() = File(ctx.filesDir, "otevrene")
     private val queue get() = File(ctx.filesDir, "fronta")
     /** Probíhající příprava souboru k otevření: název a podíl 0..1. */
-    var opening by mutableStateOf<Pair<String, Float>?>(null)
+    private val progress = MutableStateFlow<Pair<String, Float>?>(null)
+    val opening = progress.asStateFlow()
     @Volatile var cancelOpen = false
 
     private fun safe(id: String) = id.replace(Regex("[^A-Za-z0-9._!-]"), "_")
@@ -76,7 +76,7 @@ object Files {
     }
     private fun fetch(i: Item, f: File) {
         cancelOpen = false
-        try { App.ui { opening = i.name to 0f }; Net.download({ Cloud.now.url(i.id) }, f, i.size) { n -> if (cancelOpen) throw Cancelled(); if (i.size > 0) App.ui { if (opening != null) opening = i.name to n.toFloat() / i.size } } } finally { App.ui { opening = null } }
+        try { App.ui { progress.value = i.name to 0f }; Net.download({ Cloud.now.url(i.id) }, f, i.size) { n -> if (cancelOpen) throw Cancelled(); if (i.size > 0) App.ui { if (progress.value != null) progress.value = i.name to n.toFloat() / i.size } } } finally { App.ui { progress.value = null } }
     }
 
     fun openWith(c: Context, i: Item, edit: Boolean = false) = App.run {

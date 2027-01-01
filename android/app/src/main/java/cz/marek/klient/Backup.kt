@@ -61,6 +61,11 @@ data class Rule(
  * Automatické nahrávání z telefonu podle pravidel. V telefonu se nic nemaže. Co už v cloudu je (třeba z oficiální aplikace), pozná podle otisku a nenahrává znovu.
  * Za zálohovaný se soubor počítá, až když jeho otisk v cloudu souhlasí s telefonem.
  */
+internal fun List<Rule>.wifiOnly() = none { it.on && !it.wifi }
+internal fun Rule.canUpload(metered: Boolean) = on && (!metered || !wifi)
+internal fun backupPolicy(auto: Boolean, changed: Boolean) =
+    if (auto && !changed) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+
 object Backup {
     data class State(val running: Boolean = false, val total: Int = 0, val done: Int = 0, val name: String = "", val part: Float = 0f)
     var state by mutableStateOf(State())
@@ -73,7 +78,7 @@ object Backup {
     fun liveRules() = App.prefs.live { str("pravidla") }.let { rules() }
     fun save(r: Rule) { val l = rules(); store(if (l.any { it.id == r.id }) l.map { if (it.id == r.id) r else it } else l + r) }
     fun remove(id: String) = store(rules().filter { it.id != id })
-    private fun store(l: List<Rule>) { App.prefs.put("pravidla", JSONArray(l.map { it.json() }).toString()); forgetDirs(); App.scope.launch { plan(); now(true) } }
+    private fun store(l: List<Rule>) { App.prefs.put("pravidla", JSONArray(l.map { it.json() }).toString()); forgetDirs(); App.scope.launch { reschedule() } }
 
     fun permissions(): Array<String> = when {
         Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION)
@@ -139,7 +144,7 @@ object Backup {
 
     /** Co čeká na nahrání, s pravidlem, podle kterého se nahraje. Soubor ve více pravidlech patří prvnímu. */
     fun missing(metered: Boolean = false): List<Pair<Media, Rule>> {
-        val rules = rules().filter { it.on && !(metered && it.wifi) }
+        val rules = rules().filter { it.canUpload(metered) }
         val gallery = if (rules.any { it.media }) phone() else emptyList()
         val have = Db.backedUp(); val seen = HashSet<String>()
         return rules.flatMap { r -> matches(r, gallery).filter { it.key !in have && seen.add(it.key) }.sortedByDescending { it.taken }.map { it to r } }
@@ -155,7 +160,7 @@ object Backup {
 
     // ---------------------------------------------------------------- plánování
     private val man get() = WorkManager.getInstance(App.ctx)
-    private fun limits(auto: Boolean) = Constraints.Builder().setRequiredNetworkType(if (rules().filter { it.on }.all { it.wifi }) NetworkType.UNMETERED else NetworkType.CONNECTED).setRequiresCharging(auto && App.prefs.bool("zaloha_nabijeni", false))
+    private fun limits(auto: Boolean) = Constraints.Builder().setRequiredNetworkType(if (rules().wifiOnly()) NetworkType.UNMETERED else NetworkType.CONNECTED).setRequiresCharging(auto && App.prefs.bool("zaloha_nabijeni", false))
 
     fun plan() { runCatching {
         if (!App.prefs.bool("zaloha", false)) return stop()
@@ -166,7 +171,11 @@ object Backup {
         man.enqueueUniqueWork("fotak", ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<Shot>().setConstraints(c).build())
         man.enqueueUniquePeriodicWork("zaloha_denne", ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<BackupWork>(6, TimeUnit.HOURS).setConstraints(limits(true).build()).build())
     }.onFailure { Log.w(App.TAG, "plán zálohy", it) } }
-    fun now(auto: Boolean = false) { runCatching { man.enqueueUniqueWork("zaloha", if (auto) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<BackupWork>().setConstraints(limits(auto).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()) } }
+    fun reschedule() {
+        plan()
+        if (App.prefs.bool("zaloha", false)) now(auto = true, changed = true)
+    }
+    fun now(auto: Boolean = false, changed: Boolean = false) { runCatching { man.enqueueUniqueWork("zaloha", backupPolicy(auto, changed), OneTimeWorkRequestBuilder<BackupWork>().setConstraints(limits(auto).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()) } }
     fun stop() { for (n in listOf("fotak", "zaloha", "zaloha_denne")) man.cancelUniqueWork(n) }
 
     // ---------------------------------------------------------------- jedna fotka
@@ -244,7 +253,8 @@ class BackupWork(c: Context, p: WorkerParameters) : Long1(c, p) {
     override suspend fun getForegroundInfo() = Jobs.info(3, "Automatické nahrávání", "Připravuji…", "home", 0)
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val p = App.prefs
-        if (!p.bool("zaloha", false) || !Cloud.now.logged() || !lock.tryLock()) return@withContext Result.success()
+        if (!p.bool("zaloha", false) || !Cloud.now.logged()) return@withContext Result.success()
+        if (!lock.tryLock()) return@withContext Result.retry()
         var bad = ""; var errors = 0
         try {
             val rules = Backup.rules().filter { it.on }
@@ -262,7 +272,7 @@ class BackupWork(c: Context, p: WorkerParameters) : Long1(c, p) {
             while (l.isNotEmpty()) {
                 val total = n + l.size
                 for ((m, r) in l) {
-                    if (r.wifi && Backup.metered()) continue
+                    if (!r.canUpload(Backup.metered())) continue
                     if (isStopped || !p.bool("zaloha", false)) return@withContext Result.retry()
                     App.ui { Backup.state = Backup.State(true, total, n, m.name) }
                     Jobs.show(3, Jobs.note("prenosy", "Automatické nahrávání", "${n + 1} z $total", "home", 100 * n / total))

@@ -7,6 +7,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreTest {
+    @Test fun mobileBackupRespectsIndividualRules() {
+        val wifi = Rule("fotky", "Fotky", target = "Foto")
+        val mobile = wifi.copy(id = "mobil", wifi = false)
+        assertTrue(listOf(wifi, mobile.copy(on = false)).wifiOnly())
+        assertFalse(listOf(wifi, mobile).wifiOnly())
+        assertFalse(wifi.canUpload(true))
+        assertTrue(wifi.canUpload(false))
+        assertTrue(mobile.canUpload(true))
+        assertFalse(mobile.copy(on = false).canUpload(true))
+    }
+
+    @Test fun changedConstraintsReplaceWaitingBackup() {
+        assertEquals(androidx.work.ExistingWorkPolicy.REPLACE, backupPolicy(true, true))
+        assertEquals(androidx.work.ExistingWorkPolicy.KEEP, backupPolicy(true, false))
+        assertEquals(androidx.work.ExistingWorkPolicy.REPLACE, backupPolicy(false, false))
+    }
     @Test fun searchLimits() {
         assertTrue(Core.validQuery("  fotky  z dovolené "))
         assertTrue(Core.validQuery("a ".repeat(64)))

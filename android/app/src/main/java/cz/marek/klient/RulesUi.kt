@@ -40,7 +40,7 @@ fun BackupSection(act: MainActivity) = Sect("Automatické nahrávání") {
         val shape = RoundedCornerShape(12.dp)
         Row(Modifier.fillMaxWidth().clip(shape).border(1.dp, Border, shape).clickable { open(r.id) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)).background(kindBrush(if (r.media) Core.PHOTO else Core.DOC)), contentAlignment = Alignment.Center) { Icon(if (r.media) Icons.Default.PhotoCamera else Icons.Default.Folder, null, tint = Color.White) }
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) { Text(r.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Text(kindText(r), fontSize = 12.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("→ " + r.target, fontSize = 12.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) { Text(r.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Text(kindText(r), fontSize = 12.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis); Text((if (r.wifi) "Jen Wi-Fi" else "Wi-Fi i mobilní data") + " → " + r.target, fontSize = 12.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Switch(r.on, { Backup.save(r.copy(on = it)) }, enabled = on)
         }
     }
@@ -49,7 +49,7 @@ fun BackupSection(act: MainActivity) = Sect("Automatické nahrávání") {
         OutlinedButton(onClick = { add(false, act) }) { Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Text("Soubory", Modifier.padding(start = 6.dp)) }
     }
     if (on) {
-        Toggle("Na pozadí jen při nabíjení", "zaloha_nabijeni", false) { App.run { Backup.plan() } }
+        Toggle("Na pozadí jen při nabíjení", "zaloha_nabijeni", false) { App.run { Backup.reschedule() } }
         val n = live { Db.backupCount() }
         Note("Nahráno a ověřeno: " + Core.items(n ?: 0) + ".")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(onClick = { App.run { Backup.now(); Msg.show("Nahrávání začne, jakmile bude připojení.") } }) { Text("Nahrát teď") }; OutlinedButton(onClick = { Nav.settings = false; Nav.page = "misto" }) { Text("Uvolnit místo") } }

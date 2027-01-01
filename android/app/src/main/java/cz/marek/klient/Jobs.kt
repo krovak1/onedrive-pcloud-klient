@@ -37,11 +37,14 @@ object Jobs {
     fun plan() { runCatching {
         Db.requeue()
         man.enqueueUniquePeriodicWork("obnova", ExistingPeriodicWorkPolicy.UPDATE, PeriodicWorkRequestBuilder<Refresh>(3, TimeUnit.HOURS).setConstraints(net(false).build()).build())
-        Backup.plan()
-        if (Db.waitingJobs() > 0) start()
+        // Zruší stará omezení uložená WorkManagerem před aktualizací.
+        val migrate = !App.prefs.bool("fronty_103", false)
+        if (migrate) Backup.reschedule() else Backup.plan()
+        if (Db.waitingJobs() > 0) start(migrate)
+        if (migrate) App.prefs.put("fronty_103", true)
     }.onFailure { Log.w(App.TAG, "plán", it) } }
 
-    fun start() { runCatching { man.enqueueUniqueWork("prenosy", ExistingWorkPolicy.APPEND_OR_REPLACE, OneTimeWorkRequestBuilder<Transfer>().setConstraints(net(App.prefs.bool("prenosy_wifi", false)).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS).build()) }.onFailure { Log.w(App.TAG, "přenosy", it) } }
+    fun start(changed: Boolean = false) { runCatching { man.enqueueUniqueWork("prenosy", if (changed) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE, OneTimeWorkRequestBuilder<Transfer>().setConstraints(net(App.prefs.bool("prenosy_wifi", false)).build()).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS).build()) }.onFailure { Log.w(App.TAG, "přenosy", it) } }
     fun offline() { runCatching { man.enqueueUniqueWork("offline", ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<Offline>().setConstraints(net(App.prefs.bool("offline_wifi", false)).build()).build()) }.onFailure { Log.w(App.TAG, "offline", it) } }
     fun stop() { runCatching { man.cancelUniqueWork("prenosy"); man.cancelUniqueWork("offline"); Backup.stop() } }
 

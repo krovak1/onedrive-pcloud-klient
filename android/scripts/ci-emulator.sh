@@ -49,9 +49,28 @@ for n in range(3): open(f"tel/IMG_2026051{n}_101112.jpg", "wb").write(m.scene(40
 open("tel/vypis.pdf", "wb").write(m.pdf()); open("tel/hra.apk", "wb").write(b"PK123")
 P
 adb shell mkdir -p /sdcard/DCIM/Camera /sdcard/Pictures/Jine /sdcard/Download/Prace
-adb push tel/IMG_20260510_101112.jpg /sdcard/DCIM/Camera/ >/dev/null; adb push tel/IMG_20260511_101112.jpg /sdcard/DCIM/Camera/ >/dev/null; adb push tel/IMG_20260512_101112.jpg /sdcard/Pictures/Jine/ >/dev/null
+photo() {
+  local name=$1 dir=$2 uri
+  if [ "$API" -ge 30 ]; then
+    uri=$(adb shell content insert --uri content://media/external_primary/images/media --bind _display_name:s:"$name" --bind mime_type:s:image/jpeg --bind relative_path:s:"$dir/" | tr -d '\r' | grep -o 'content://[^ ]*' | tail -1)
+    if [[ ! "$uri" =~ /[0-9]+$ ]]; then
+      local id
+      id=$(adb shell content query --uri content://media/external_primary/images/media --projection _id:_display_name | grep "$name" | sed -E 's/.*_id=([0-9]+).*/\1/' | tail -1)
+      [[ "$id" =~ ^[0-9]+$ ]] || return 1
+      uri="content://media/external_primary/images/media/$id"
+    fi
+    adb shell -T content write --uri "$uri" < "tel/$name" || return 1
+    adb shell content update --uri "$uri" --bind is_pending:i:0
+  else
+    adb push "tel/$name" "/sdcard/$dir/" >/dev/null
+    adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///storage/emulated/0/$dir/$name" >/dev/null
+  fi
+}
+photo IMG_20260510_101112.jpg DCIM/Camera
+photo IMG_20260511_101112.jpg DCIM/Camera
+photo IMG_20260512_101112.jpg Pictures/Jine
 adb push tel/vypis.pdf /sdcard/Download/Prace/ >/dev/null; adb push tel/hra.apk /sdcard/Download/Prace/ >/dev/null
-for f in DCIM/Camera/IMG_20260510_101112.jpg DCIM/Camera/IMG_20260511_101112.jpg Pictures/Jine/IMG_20260512_101112.jpg; do adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///storage/emulated/0/$f >/dev/null; done
+adb shell content query --uri content://media/external/images/media --projection _id:_display_name:_size
 
 for _ in $(seq 30); do
   indexed=$(adb shell content query --uri content://media/external/images/media --projection _display_name | grep -c 'IMG_2026051[012]_101112.jpg')
@@ -99,9 +118,20 @@ go "--es karta uloziste" 4; shot 08-misto; has 08-misto "Největší soubory"; g
 # automatické nahrávání: fotoaparát ano, jiná složka ne
 go "--es karta set" 3; shot 09-nastaveni; has 09-nastaveni "Automatické nahrávání"; tap "Fotky a videa" "" 4; shot 09-pravidlo; has 09-pravidlo "Fotoaparát"; crash "pravidlo"
 sw 50 81 50 21 300; sleep 2; shot 09-pravidlo-dole; sw 50 81 50 12 300; sleep 2; shot 09-pravidlo-konec; has 09-pravidlo-konec "/$CIL"; crash "pravidlo dole"
-tap "Zapnout automatické" "" 6; ceka "$CIL/2026/05/IMG_20260510_101112.jpg"; ceka "$CIL/2026/05/IMG_20260511_101112.jpg"
+if [ "$API" -ge 34 ]; then
+  adb shell svc data enable
+  adb shell svc wifi disable
+  sleep 8
+  adb shell dumpsys connectivity | grep -E 'Active default network|Transports: CELLULAR' | head -5
+  tap "Zapnout automatické" "" 8
+  stav | grep -q IMG_20260510 && fail "Záloha před povolením mobilních dat" "$(stav | tail -5)"
+  tap "Jen přes Wi-Fi" "" 4
+else
+  tap "Zapnout automatické" "" 6
+fi
+ceka "$CIL/2026/05/IMG_20260510_101112.jpg"; ceka "$CIL/2026/05/IMG_20260511_101112.jpg"
 stav | grep -q "IMG_20260512_101112" && fail "Nahrála se i nevybraná složka" "$(stav | tail -5)"
-crash "nahrávání fotek"; for _ in 1 2 3; do sw 50 25 50 90 250; done; sleep 2; shot 09-nahrano; has 09-nahrano "Všechno už je nahrané"
+adb shell svc wifi enable; sleep 6; crash "nahrávání fotek"; for _ in 1 2 3; do sw 50 25 50 90 250; done; sleep 2; shot 09-nahrano; has 09-nahrano "Všechno už je nahrané"
 # pravidlo na soubory z Download
 go "--es karta set" 3; tap "Soubory" last 4; tap "Vybrat složky v telefonu" "" 4; shot 10-telefon; has 10-telefon "Download"
 tap "Download" "" 3; adb shell input tap $(radek "Prace"); sleep 2; shot 10-vyber; tap "Použít výběr" "" 4; shot 10-soubory; has 10-soubory "Download/Prace"; crash "složky telefonu"
@@ -121,7 +151,7 @@ adb shell content query --uri content://$PKG.dokumenty/root 2>&1 | grep -q "titl
 adb shell dumpsys jobscheduler | grep -q "$PKG/androidx.work.impl.background.systemjob.SystemJobService" || fail "Práce na pozadí není naplánovaná" ""
 python3 -c "
 import importlib.util,sys; sys.argv=['x']; s=importlib.util.spec_from_file_location('s','scripts/ci-server.py'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); open('tel/IMG_20260601_080000.jpg','wb').write(m.scene(777))"
-adb shell input keyevent 3; adb push tel/IMG_20260601_080000.jpg /sdcard/DCIM/Camera/ >/dev/null; adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///storage/emulated/0/DCIM/Camera/IMG_20260601_080000.jpg >/dev/null
+adb shell input keyevent 3; photo IMG_20260601_080000.jpg DCIM/Camera
 for _ in $(seq 40); do stav | grep -q IMG_20260601_080000 && break; sleep 5; done; stav | grep -q IMG_20260601_080000 || fail "Nová fotka se na pozadí nenahrála" "$(adb shell dumpsys jobscheduler | grep -A3 "$PKG" | head -20)"
 crash "na pozadí"
 exit $FAILED

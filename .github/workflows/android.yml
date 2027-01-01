@@ -36,11 +36,14 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease assembleDebug
           mkdir -p dist
+          cp "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/lib/apksigner.jar" apksigner.jar
           cp app/build/outputs/apk/onedrive/release/app-onedrive-release.apk "dist/OneDrive-Klient-${{ steps.v.outputs.ver }}-android.apk"
           cp app/build/outputs/apk/pcloud/release/app-pcloud-release.apk "dist/pCloud-Klient-${{ steps.v.outputs.ver }}-android.apk"
           cp app/build/outputs/apk/onedrive/debug/app-onedrive-debug.apk onedrive.apk; cp app/build/outputs/apk/pcloud/debug/app-pcloud-debug.apk pcloud.apk; ls -la dist
       - uses: actions/upload-artifact@v4
         with: { name: debug, path: "android/*.apk", retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: signing-tool, path: android/apksigner.jar, retention-days: 1 }
       - name: Testy proti náhradnímu cloudu
         run: ./gradlew --no-daemon --continue testOnedriveDebugUnitTest testPcloudDebugUnitTest
       - if: always()
@@ -59,7 +62,7 @@ jobs:
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
-    strategy: { fail-fast: false, matrix: { app: [onedrive, pcloud], api: [34, 28] } }
+    strategy: { fail-fast: false, matrix: { app: [onedrive, pcloud], api: [34, 28, 36] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
