@@ -95,7 +95,11 @@ class MainActivity : ComponentActivity() {
     private var after: () -> Unit = {}
     private val notes = registerForActivityResult(ActivityResultContracts.RequestPermission()) { Free.reload++; after(); after = {} }
     private var removed: List<Media> = emptyList()
-    private val erase = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r -> if (r.resultCode == RESULT_OK) freed(removed) }
+    private val erase = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val batch = removed
+        removed = emptyList()
+        if (r.resultCode == RESULT_OK && batch.isNotEmpty()) freed(batch) else Free.reload++
+    }
     private val key = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == RESULT_OK) { Nav.locked = false; left = System.currentTimeMillis() } }
 
     private fun stamp() = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
@@ -127,8 +131,25 @@ class MainActivity : ComponentActivity() {
         if (l.isEmpty()) return
         // systém unese v jednom dotazu jen omezený počet
         val part = l.take(1500)
-        if (Build.VERSION.SDK_INT >= 30) { removed = part; erase.launch(IntentSenderRequest.Builder(MediaStore.createDeleteRequest(contentResolver, part.map { it.uri }).intentSender).build()) }
-        else App.run { val ok = part.filter { runCatching { contentResolver.delete(it.uri, null, null) }.getOrDefault(0) > 0 }; App.ui { freed(ok) } }
+        if (removed.isNotEmpty()) return
+        removed = part
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                val request = MediaStore.createDeleteRequest(contentResolver, part.map { it.uri })
+                erase.launch(IntentSenderRequest.Builder(request.intentSender).build())
+            } catch (e: Exception) {
+                removed = emptyList()
+                Free.reload++
+                Msg.error(e)
+            }
+        } else App.run {
+            val ok = part.filter { runCatching { contentResolver.delete(it.uri, null, null) }.getOrDefault(0) > 0 }
+            App.ui {
+                removed = emptyList()
+                freed(ok)
+                if (ok.size != part.size) Msg.show("Některé soubory se nepodařilo smazat z telefonu.")
+            }
+        }
     }
     private fun freed(l: List<Media>) { Msg.show("Uvolnilo se ${Core.size(l.sumOf { it.size })}. V cloudu fotky zůstaly."); Free.reload++ }
 

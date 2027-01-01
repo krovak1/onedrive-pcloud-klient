@@ -74,6 +74,8 @@ object Core {
     fun mime(name: String): String = MIME[ext(name)] ?: when (kind(name)) { PHOTO -> "image/*"; VIDEO -> "video/*"; AUDIO -> "audio/*"; TEXT -> "text/plain"; else -> "application/octet-stream" }
 
     /** Bez diakritiky a velikosti písmen, pro hledání. */
+    fun validQuery(q: String) = q.length <= 512 && q.split(' ').count { it.isNotEmpty() } <= 64
+
     fun norm(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
 
     fun size(b: Long): String {

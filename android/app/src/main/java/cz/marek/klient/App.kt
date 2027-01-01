@@ -78,11 +78,26 @@ class App : Application(), ImageLoaderFactory {
         val thumbs = Interceptor { chain ->
             val u = chain.request().url
             if (u.host != "nahled.invalid") return@Interceptor chain.proceed(chain.request())
-            val id = u.pathSegments[0]; val px = u.pathSegments[1].toInt()
-            var r = chain.proceed(if (px == 0) okhttp3.Request.Builder().url(Cloud.now.url(id)).build() else Cloud.now.thumb(id, px, u.pathSegments[2] == "1"))
-            if (px > 0 && r.isSuccessful) Cloud.now.thumbNext(r)?.let { n -> r.close(); r = chain.proceed(n) }
-            if (r.header("Content-Type")?.contains("json") == true) { r.close(); throw IOException("náhled není") }
-            r
+            try {
+                val id = u.pathSegments[0]
+                val px = u.pathSegments[1].toInt()
+                val cloud = Cloud.now
+                var r = chain.proceed(if (px == 0) okhttp3.Request.Builder().url(cloud.url(id)).build()
+                    else cloud.thumb(id, px, u.pathSegments[2] == "1"))
+                if (px > 0 && r.isSuccessful) {
+                    val next = try { cloud.thumbNext(r) } catch (e: Exception) { r.close(); throw e }
+                    if (next != null) { r.close(); r = chain.proceed(next) }
+                }
+                if (r.header("Content-Type")?.contains("json", true) == true) {
+                    r.close()
+                    throw IOException("Náhled není k dispozici.")
+                }
+                r
+            } catch (e: IOException) {
+                throw e
+            } catch (e: Exception) {
+                throw IOException("Náhled se nepodařilo načíst.", e)
+            }
         }
         return ImageLoader.Builder(this)
             .okHttpClient(Net.http.newBuilder().dispatcher(Dispatcher().apply { maxRequests = 12; maxRequestsPerHost = 8 }).addInterceptor(thumbs).build())

@@ -7,6 +7,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CoreTest {
+    @Test fun searchLimits() {
+        assertTrue(Core.validQuery("  fotky  z dovolené "))
+        assertTrue(Core.validQuery("a ".repeat(64)))
+        assertFalse(Core.validQuery("a ".repeat(65)))
+        assertFalse(Core.validQuery("a ".repeat(1001)))
+        assertFalse(Core.validQuery("a".repeat(513)))
+    }
     private fun ms(y: Int, m: Int, d: Int, h: Int = 12, i: Int = 0, s: Int = 0) = LocalDateTime.of(y, m, d, h, i, s).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     @Test fun otisk() {        // srovnáno s knihovnou quickxorhash

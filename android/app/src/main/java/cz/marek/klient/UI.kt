@@ -64,7 +64,15 @@ object Ui {
 fun <T> live(vararg keys: Any?, f: () -> T): T? {
     val rev = Db.rev
     var v by remember(*keys) { mutableStateOf<T?>(null) }
-    LaunchedEffect(rev, *keys) { v = withContext(Dispatchers.IO) { f() } }
+    LaunchedEffect(rev, *keys) {
+        try {
+            v = withContext(Dispatchers.IO) { f() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Msg.error(e)
+        }
+    }
     return v
 }
 
@@ -118,7 +126,7 @@ private fun MainPane(act: MainActivity) {
         if (Nav.search || Nav.query.isNotEmpty()) {
             val fr = remember { FocusRequester() }
             LaunchedEffect(Unit) { if (Nav.search) runCatching { fr.requestFocus() } }
-            SearchField(Nav.query, "Hledat v celém cloudu…", { Nav.query = it }, Modifier.weight(1f).focusRequester(fr))
+            SearchField(Nav.query, "Hledat v celém cloudu…", { if (Core.validQuery(it)) Nav.query = it else Msg.show("Zadejte nejvýše 64 slov a 512 znaků.") }, Modifier.weight(1f).focusRequester(fr))
             IconButton(onClick = { Nav.search = false; Nav.query = "" }) { Icon(Icons.Default.Close, "Zavřít hledání", tint = Dim) }
         } else {
             val w = LocalConfiguration.current.screenWidthDp

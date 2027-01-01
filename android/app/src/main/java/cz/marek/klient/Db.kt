@@ -120,6 +120,7 @@ object Db {
     fun sharedWithMe(): List<Item> = rows("SELECT $COLS FROM items i WHERE shared=2 AND parent NOT IN (SELECT id FROM items WHERE shared=2) AND i.parent<>'' ORDER BY dir DESC, norm", f = ::item) +
         rows("SELECT id, name, dir, size FROM linked ORDER BY name") { Item(it.getString(0), "", it.getString(1), it.getInt(2) == 1, it.getLong(3), shared = 2) }
     fun search(q: String, kind: Int = -1): List<Item> {
+        if (!Core.validQuery(q)) return emptyList()
         val w = Core.norm(q).split(' ').filter { it.isNotEmpty() }
         if (w.isEmpty() && kind < 0) return emptyList()
         return rows("SELECT $COLS FROM items i WHERE " + (w.map { "norm LIKE ? ESCAPE '\\'" } + if (kind >= 0) listOf("kind=$kind") else emptyList()).joinToString(" AND ") + " ORDER BY dir DESC, modified DESC LIMIT 400",

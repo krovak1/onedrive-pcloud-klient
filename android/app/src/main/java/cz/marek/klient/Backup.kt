@@ -83,7 +83,10 @@ object Backup {
         else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
     private fun has(p: String) = App.ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
-    fun allowed() = has(permissions()[0])
+    private fun canRead(video: Boolean) = if (Build.VERSION.SDK_INT < 33)
+        has(Manifest.permission.READ_EXTERNAL_STORAGE)
+    else has(if (video) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_MEDIA_IMAGES)
+    fun allowed() = canRead(false) || canRead(true)
     /** Android 14: uživatel povolil jen vybrané fotky, takže záloha ostatní nevidí. */
     fun partial() = Build.VERSION.SDK_INT >= 34 && !allowed() && has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
     /** Jiné soubory než fotky pustí Android 11 a novější jen se zvláštním povolením přístupu ke všem souborům. */
@@ -93,6 +96,7 @@ object Backup {
         if (!allowed()) return emptyList()
         val out = ArrayList<Media>()
         for (video in listOf(false, true)) {
+            if (!canRead(video)) continue
             val u = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             val cols = arrayOf("_id", "_display_name", "bucket_id", "bucket_display_name", "_size", "datetaken", "date_modified", "date_added")
             App.ctx.contentResolver.query(u, cols, null, null, "date_added DESC")?.use { c ->

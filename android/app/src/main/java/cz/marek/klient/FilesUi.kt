@@ -334,7 +334,7 @@ fun SharedTab() {
     val c = LocalContext.current
     val m = marks()
     val mine by produceState<List<Link>?>(null, rev, Db.rev) { value = withContext(Dispatchers.IO) { try { Cloud.now.links() } catch (e: Exception) { if (value == null) Msg.error(e); value ?: emptyList() } } }
-    val other = live { Db.sharedWithMe() }
+    val other = live { Db.sharedWithMe().distinctBy { it.id } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 10.dp, 14.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Row(verticalAlignment = Alignment.CenterVertically) { Chips(listOf("ja" to "Sdílím", "mne" to "Se mnou"), part, Modifier.weight(1f)) { part = it }; if (Cloud.now.opensLinks) TextButton(onClick = { Ui.dialog = { LinkDialog() } }) { Icon(Icons.Default.AddLink, null, Modifier.size(18.dp)); Text("Otevřít odkaz", Modifier.padding(start = 6.dp)) } } }
         if (part == "ja") {

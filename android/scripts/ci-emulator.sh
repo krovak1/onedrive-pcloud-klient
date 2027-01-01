@@ -51,8 +51,14 @@ P
 adb shell mkdir -p /sdcard/DCIM/Camera /sdcard/Pictures/Jine /sdcard/Download/Prace
 adb push tel/IMG_20260510_101112.jpg /sdcard/DCIM/Camera/ >/dev/null; adb push tel/IMG_20260511_101112.jpg /sdcard/DCIM/Camera/ >/dev/null; adb push tel/IMG_20260512_101112.jpg /sdcard/Pictures/Jine/ >/dev/null
 adb push tel/vypis.pdf /sdcard/Download/Prace/ >/dev/null; adb push tel/hra.apk /sdcard/Download/Prace/ >/dev/null
-for f in DCIM/Camera/IMG_20260510_101112.jpg DCIM/Camera/IMG_20260511_101112.jpg Pictures/Jine/IMG_20260512_101112.jpg; do adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/$f >/dev/null; done
+for f in DCIM/Camera/IMG_20260510_101112.jpg DCIM/Camera/IMG_20260511_101112.jpg Pictures/Jine/IMG_20260512_101112.jpg; do adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///storage/emulated/0/$f >/dev/null; done
 
+for _ in $(seq 30); do
+  indexed=$(adb shell content query --uri content://media/external/images/media --projection _display_name | grep -c 'IMG_2026051[012]_101112.jpg')
+  [ "$indexed" -ge 3 ] && break
+  sleep 1
+done
+[ "$indexed" -ge 3 ] || { fail "MediaStore nezařadil testovací fotografie" "$indexed"; exit 1; }
 adb install -r "$APP.apk" || { fail "Instalace" ""; exit 1; }
 if [ "$API" -ge 33 ]; then for p in POST_NOTIFICATIONS READ_MEDIA_IMAGES READ_MEDIA_VIDEO; do adb shell pm grant $PKG android.permission.$p; done; else adb shell pm grant $PKG android.permission.READ_EXTERNAL_STORAGE; adb shell pm grant $PKG android.permission.WRITE_EXTERNAL_STORAGE; fi
 [ "$API" -ge 29 ] && adb shell pm grant $PKG android.permission.ACCESS_MEDIA_LOCATION
@@ -115,7 +121,7 @@ adb shell content query --uri content://$PKG.dokumenty/root 2>&1 | grep -q "titl
 adb shell dumpsys jobscheduler | grep -q "$PKG/androidx.work.impl.background.systemjob.SystemJobService" || fail "Práce na pozadí není naplánovaná" ""
 python3 -c "
 import importlib.util,sys; sys.argv=['x']; s=importlib.util.spec_from_file_location('s','scripts/ci-server.py'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); open('tel/IMG_20260601_080000.jpg','wb').write(m.scene(777))"
-adb shell input keyevent 3; adb push tel/IMG_20260601_080000.jpg /sdcard/DCIM/Camera/ >/dev/null; adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/DCIM/Camera/IMG_20260601_080000.jpg >/dev/null
+adb shell input keyevent 3; adb push tel/IMG_20260601_080000.jpg /sdcard/DCIM/Camera/ >/dev/null; adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///storage/emulated/0/DCIM/Camera/IMG_20260601_080000.jpg >/dev/null
 for _ in $(seq 40); do stav | grep -q IMG_20260601_080000 && break; sleep 5; done; stav | grep -q IMG_20260601_080000 || fail "Nová fotka se na pozadí nenahrála" "$(adb shell dumpsys jobscheduler | grep -A3 "$PKG" | head -20)"
 crash "na pozadí"
 exit $FAILED
