@@ -310,12 +310,14 @@ def t_client_helpers_share_links_folders_and_quota():
 def t_brand_profiles_and_legacy_migration():
     import subprocess
     home = TMP / "home"
-    env_ = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), PYTHONDONTWRITEBYTECODE="1")
+    env_ = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
+                APPDATA=str(home / ".config"), PYTHONDONTWRITEBYTECODE="1")
     code = ("import sys; sys.path.insert(0, %r); import odbrand; odbrand.use(%r); import odcore; "
-            "c = odcore.Config(); print(odcore.CONF_DIR.name, c['provider'], c['sync_dir'].split('/')[-1], odbrand.BRAND['plugin'])")
+            "c = odcore.Config(); print(odcore.CONF_DIR.name, c['provider'], __import__('pathlib').Path(c['sync_dir']).name, odbrand.BRAND['plugin'])")
     src = str(Path(__file__).resolve().parent.parent / "src")
-    for brand, want in (("onedrive", "onedrive-native onedrive OneDrive onedriveoverlay"),
-                        ("pcloud", "pcloud-klient pcloud pCloud pcloudoverlay")):
+    win = "-Klient" if sys.platform == "win32" else ""
+    for brand, want in (("onedrive", f"onedrive-native onedrive OneDrive{win} onedriveoverlay"),
+                        ("pcloud", f"pcloud-klient pcloud pCloud{win} pcloudoverlay")):
         out = subprocess.run([sys.executable, "-I", "-c", code % (src, brand)], env=env_, capture_output=True, text=True)
         assert out.stdout.strip() == want, (brand, out.stdout, out.stderr)
     # pCloud z verze 3.4 (druhý účet OneDrive Klienta) se převezme do pCloud Klienta

@@ -28,6 +28,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Tests on Windows
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          pip install -r src\requirements-windows.txt
+          foreach ($t in 'test_odcore', 'test_pcloud', 'test_gui_pcloud') {
+            python -B "tests\$t.py"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
       - name: Install NSIS
         shell: pwsh
         run: |
@@ -36,16 +47,6 @@ jobs:
       - name: Build (PyInstaller + NSIS)
         shell: cmd
         run: build-windows.bat
-      - name: Tests on Windows
-        shell: pwsh
-        env:
-          PYTHONUTF8: '1'
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          foreach ($t in 'test_odcore', 'test_pcloud', 'test_gui_pcloud') {
-            .venv-win\Scripts\python.exe -B "tests\$t.py"
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-          }
       - name: Start the built apps
         shell: pwsh
         run: |
