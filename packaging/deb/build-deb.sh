@@ -14,8 +14,8 @@ Version: $VER
 Section: net
 Priority: optional
 Architecture: all
-Homepage: https://github.com/krovak1/onedrive-klient
-Depends: python3, python3-pyqt6, python3-pyqt6.qtwebengine
+Homepage: https://github.com/krovak1/onedrive-pcloud-klient
+Depends: python3, python3-pyqt6, python3-pyqt6.qtsvg, python3-pyqt6.qtwebengine
 Recommends: wl-clipboard, xdg-utils, libnotify-bin, libglib2.0-bin
 Suggests: $CMD-dolphin
 Maintainer: Marek Chromý <noreply@example.com>

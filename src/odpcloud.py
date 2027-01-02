@@ -9,16 +9,14 @@ import base64
 import json
 import os
 import secrets
-import shutil
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import timezone
-from pathlib import Path
 
-from odcore import AuthError, GraphError, NetError, ResyncRequired, log
+from odcore import NET_ERRORS, AuthError, GraphError, NetError, ResyncRequired, Stopped, log, nap, stream_to
 
 HOSTS = ("api.pcloud.com", "eapi.pcloud.com")          # USA a Evropa; účet je jen v jednom z nich
 
@@ -273,7 +271,7 @@ class _Upload:
             b, self.head = self.head[:n], self.head[n:]
             return b
         if self.f is not None:
-            b = self.f.read(n)
+            b = self.f.read(min(n, self.size - self.sent))       # soubor, který mezitím narostl, nesmí přetéct
             if b:
                 if self.limiter is not None:
                     self.limiter.consume(len(b))
@@ -295,8 +293,13 @@ class _Upload:
 
 
 class PCloudClient:
-    def __init__(self, cfg, auth):
-        self.cfg, self.auth = cfg, auth
+    static_root = True                                 # kořen má u všech účtů stejné ID, účet se pozná podle e-mailu
+
+    def __init__(self, cfg, auth, stop=None):
+        self.cfg, self.auth, self.stop = cfg, auth, stop
+
+    def account_key(self):
+        return self.auth.email.lower()
 
     # --- nízká úroveň
     def _url(self, method):
@@ -306,15 +309,17 @@ class PCloudClient:
         """Zavolá metodu API a vrátí odpověď; chyby API se mění na GraphError / AuthError, výpadky sítě na NetError."""
         params = {k: v for k, v in params.items() if v is not None}
         for attempt in range(5):
+            if self.stop is not None and self.stop.is_set():
+                raise Stopped()
             params[self.auth.param] = self.auth.token()
             req = urllib.request.Request(self._url(method), urllib.parse.urlencode(params).encode(),
                                          {"Content-Type": "application/x-www-form-urlencoded"})
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
                     res = json.load(r)
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError) as e:
+            except (*NET_ERRORS, ValueError) as e:
                 if attempt < 3:
-                    time.sleep(2 ** attempt)
+                    nap(self.stop, 2 ** attempt)
                     continue
                 raise NetError(str(getattr(e, "reason", e))) from None
             code = res.get("result", -1)
@@ -322,7 +327,7 @@ class PCloudClient:
                 log.debug("pCloud %s → ok", method)
                 return res
             if code in (4000, 5000, 5001) and attempt < 4:       # omezení počtu požadavků / chyba serveru: zkusit znovu
-                time.sleep(min(2 ** attempt * 2, 30))
+                nap(self.stop, min(2 ** attempt * 2, 30))
                 continue
             shown = {k: v for k, v in params.items() if k not in ("auth", "access_token", "password")}
             log.warning("pCloud %s selhalo: %s %s (parametry: %s)", method, code, res.get("error", ""), shown)
@@ -331,7 +336,7 @@ class PCloudClient:
 
     @staticmethod
     def _raise(code, text):
-        if code in (1000, 2094, 2095):
+        if code in (1000, 2000, 2094, 2095):
             raise AuthError(text or "Přihlášení vypršelo", reauth=True)
         status = {2005: 404, 2009: 404, 2004: 409, 2003: 403, 2008: 507}.get(code, 400)
         raise GraphError(status, text, str(code))
@@ -375,7 +380,13 @@ class PCloudClient:
             return self.call("getfilepublink", fileid=_num(item_id))["link"]
         return self.call("getfolderpublink", folderid=_num(item_id))["link"]
 
-    web_url = share_link
+    def web_url(self, item_id):
+        """Adresa ve webovém správci souborů. Nevytváří veřejný odkaz."""
+        if str(item_id).startswith("f"):
+            folder = self.call("stat", fileid=_num(item_id))["metadata"].get("parentfolderid", 0)
+        else:
+            folder = _num(item_id)
+        return f"https://my.pcloud.com/#page=filemanager&folder={folder}"
 
     def sha1_of(self, item_id):
         return self.call("checksumfile", fileid=_num(item_id)).get("sha1")
@@ -443,26 +454,7 @@ class PCloudClient:
     def download(self, item_id, dest, progress=None, limiter=None):
         r = self.call("getfilelink", fileid=_num(item_id))
         url = f"{self.auth.scheme}://{r['hosts'][0]}{r['path']}"
-        for attempt in range(3):
-            try:
-                done = 0
-                step = 64 * 1024 if (limiter is not None and limiter.rate) else 256 * 1024
-                with urllib.request.urlopen(urllib.request.Request(url), timeout=60) as resp, open(dest, "wb") as f:
-                    while True:
-                        b = resp.read(step)
-                        if not b:
-                            break
-                        if limiter is not None:
-                            limiter.consume(len(b))
-                        f.write(b)
-                        done += len(b)
-                        if progress:
-                            progress(done)
-                return
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
-                if attempt == 2:
-                    raise NetError(str(getattr(e, "reason", e))) from None
-                time.sleep(2 ** attempt)
+        stream_to(url, dest, progress, limiter, self.stop)
 
     def upload(self, rel, local, progress=None, limiter=None):
         parent, _, name = rel.rpartition("/")
@@ -482,17 +474,17 @@ class PCloudClient:
             try:
                 with urllib.request.urlopen(req, timeout=120) as r:
                     res = json.load(r)
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError) as e:
+            except (*NET_ERRORS, ValueError) as e:
                 if attempt == 2:
                     raise NetError(str(getattr(e, "reason", e))) from None
-                time.sleep(2 ** attempt)
+                nap(self.stop, 2 ** attempt)
                 continue
             finally:
                 body.close()
             code = res.get("result", -1)
             if code != 0:
                 if code in (5000, 5001, 4000) and attempt < 2:
-                    time.sleep(2 ** attempt)
+                    nap(self.stop, 2 ** attempt)
                     continue
                 self._raise(code, res.get("error", ""))
             if progress:

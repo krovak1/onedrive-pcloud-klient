@@ -6,6 +6,8 @@ import base64
 import difflib
 import fnmatch
 import hashlib
+import html
+import http.client
 import http.server
 import json
 import logging
@@ -22,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -75,6 +77,7 @@ def setup_logging(conf_dir, level="INFO"):
     for h in list(log.handlers):
         if getattr(h, "_od_file", False):
             log.removeHandler(h)
+            h.close()
     fh = RotatingFileHandler(Path(conf_dir) / f"{BRAND['cmd']}.log", maxBytes=1_000_000, backupCount=3,
                              encoding="utf-8")
     fh._od_file = True
@@ -141,6 +144,80 @@ class RateLimiter:
             time.sleep(min(wait, 0.2))
 
 
+def nap(stop, sec):
+    """Čekání před dalším pokusem, které pozastavení nebo ukončení aplikace hned přeruší."""
+    if stop is None:
+        time.sleep(sec)
+    elif stop.wait(sec):
+        raise Stopped()
+
+
+class BytesBody:
+    """Tělo požadavku čtené po malých částech: pozastavení přeruší nahrávání hned a omezení rychlosti je plynulé."""
+
+    def __init__(self, data, stop=None, limiter=None, progress=None):
+        self.data, self.pos = memoryview(data), 0
+        self.stop, self.limiter, self.progress = stop, limiter, progress
+
+    def read(self, n=16384):
+        if self.stop is not None and self.stop.is_set():
+            raise Stopped()
+        b = self.data[self.pos:self.pos + (n if n and n > 0 else len(self.data))]
+        if b:
+            if self.limiter is not None:
+                self.limiter.consume(len(b))
+            self.pos += len(b)
+            if self.progress:
+                self.progress(self.pos)
+        return bytes(b)
+
+
+NET_ERRORS = (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http.client.HTTPException)
+
+
+def stream_to(url, dest, progress=None, limiter=None, stop=None):
+    """Stáhne adresu do souboru. Výpadek sítě = NetError, odmítnutí serverem = GraphError, chyba disku = OSError."""
+    for attempt in range(3):
+        last = attempt == 2
+        try:
+            resp = urllib.request.urlopen(urllib.request.Request(url), timeout=60)
+        except urllib.error.HTTPError as e:
+            e.close()
+            if (e.code == 429 or e.code >= 500) and not last:
+                nap(stop, 2 ** attempt)
+                continue
+            raise GraphError(e.code, "Soubor se nepodařilo stáhnout") from None
+        except NET_ERRORS as e:
+            if last:
+                raise NetError(str(getattr(e, "reason", e))) from None
+            nap(stop, 2 ** attempt)
+            continue
+        step = 64 * 1024 if (limiter is not None and limiter.rate) else 256 * 1024
+        with resp, open(dest, "wb") as f:
+            done, failed = 0, None
+            while True:
+                if stop is not None and stop.is_set():
+                    raise Stopped()
+                try:
+                    b = resp.read(step)
+                except NET_ERRORS as e:
+                    failed = e
+                    break
+                if not b:
+                    break
+                if limiter is not None:
+                    limiter.consume(len(b))
+                f.write(b)
+                done += len(b)
+                if progress:
+                    progress(done)
+        if failed is None:
+            return
+        if last:
+            raise NetError(str(getattr(failed, "reason", failed)))
+        nap(stop, 2 ** attempt)
+
+
 # ---------------------------------------------------------------- konfigurace
 class Config:
     DEFAULTS = {
@@ -148,7 +225,7 @@ class Config:
         "sync_dir": str(Path.home() / (BRAND["sync_dir_win"] if IS_WIN else BRAND["sync_dir"])),
         "exclude": [], "interval": 60,
         "authority": "", "graph": "https://graph.microsoft.com/v1.0",
-        "allow_mass_delete": False,
+        "allow_mass_delete": False, "paused": False,
         "theme": "dark", "notifications": True, "realtime": True, "log_level": "INFO",
         "max_parallel": 4, "limit_down": 0, "limit_up": 0,          # souběžné přenosy; omezení v kB/s (0 = bez omezení)
         "provider": BRAND["provider"],                               # "onedrive" | "pcloud"
@@ -159,14 +236,27 @@ class Config:
         self.dir = Path(conf_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.file = self.dir / "config.json"
+        self._lock = threading.Lock()
         self.data = json.loads(json.dumps(self.DEFAULTS))
-        loaded = {}
-        if self.file.exists():
+        self.data.update(self._read())
+
+    def _read(self):
+        try:
+            raw = self.file.read_bytes()
+        except OSError:
+            return {}
+        for enc in ("utf-8", "cp1250"):              # starší verze ukládaly na Windows v kódování systému
             try:
-                loaded = json.loads(self.file.read_text())
-            except (OSError, ValueError):
-                loaded = {}
-        self.data.update(loaded)
+                d = json.loads(raw.decode(enc))
+                if isinstance(d, dict):
+                    return d
+            except ValueError:
+                continue
+        try:                                          # poškozené nastavení nezahodit, nechat ho vedle
+            self.file.replace(self.file.with_suffix(".poskozeny.json"))
+        except OSError:
+            pass
+        return {}
 
     def __getitem__(self, k):
         return self.data[k]
@@ -176,9 +266,10 @@ class Config:
         self.save()
 
     def save(self):
-        tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, indent=1, ensure_ascii=False))
-        tmp.replace(self.file)
+        with self._lock:                              # ukládá okno i vlákno synchronizace
+            tmp = self.file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.data, indent=1, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.file)
 
     @property
     def authority(self):
@@ -217,6 +308,8 @@ def _form_post(url, data, timeout=30):
             err = json.load(e)
         except ValueError:
             err = {}
+        if e.code == 429 or e.code >= 500:            # výpadek přihlašovacího serveru není chyba přihlášení
+            raise NetError(f"Přihlašovací server neodpovídá (HTTP {e.code})") from None
         code = err.get("error", "")
         raise AuthError(err.get("error_description") or code or f"HTTP {e.code}",
                         reauth=code in ("invalid_grant", "interaction_required")) from None
@@ -225,7 +318,7 @@ def _form_post(url, data, timeout=30):
 
 
 PAGE = ("<!doctype html><meta charset=utf-8><title>OneDrive Klient</title>"
-        "<body style='font-family:sans-serif;background:#1b1f24;color:#e6edf3;text-align:center;padding-top:15vh'>"
+        "<body style='font-family:sans-serif;background:#0d1014;color:#e8ebf0;text-align:center;padding-top:15vh'>"
         "<h1>{h}</h1><p>{p}</p>")
 
 
@@ -236,7 +329,7 @@ class _Callback(http.server.BaseHTTPRequestHandler):
             self.server.result = q
             self.server.done.set()
             body = PAGE.format(h="Přihlášení dokončeno", p="Toto okno můžeš zavřít.") if "code" in q else \
-                PAGE.format(h="Přihlášení selhalo", p=q.get("error_description", q.get("error", "")))
+                PAGE.format(h="Přihlášení selhalo", p=html.escape(q.get("error_description", q.get("error", ""))))
             code = 200
         else:
             body, code = "", 404
@@ -384,31 +477,39 @@ class Graph:
     small_max = 4_000_000          # limit jednoduchého nahrání
     chunk = 32 * 327680            # násobek 320 KiB (požadavek Graph)
 
-    def __init__(self, cfg, auth):
-        self.cfg, self.auth = cfg, auth
+    def __init__(self, cfg, auth, stop=None):
+        self.cfg, self.auth, self.stop = cfg, auth, stop
+
+    def account_key(self):
+        return self.root_id()
 
     def _url(self, p):
         return p if p.startswith("http") else self.cfg["graph"] + p
 
-    def req(self, method, url, body=None, headers=None, auth=True):
+    def req(self, method, url, body=None, headers=None, auth=True, limiter=None, progress=None):
         url = self._url(url)
         h = dict(headers or {})
         data = body
         if isinstance(body, (dict, list)):
             data = json.dumps(body).encode()
             h["Content-Type"] = "application/json"
+        raw = isinstance(data, bytes) and method == "PUT"
+        if raw:
+            h["Content-Length"] = str(len(data))
         for attempt in range(6):
+            if self.stop is not None and self.stop.is_set():
+                raise Stopped()
             if auth:
                 h["Authorization"] = "Bearer " + self.auth.access_token()
-            rq = urllib.request.Request(url, data, h, method=method)
+            rq = urllib.request.Request(url, BytesBody(data, self.stop, limiter, progress) if raw else data, h, method=method)
             try:
                 r = _opener.open(rq, timeout=60)
                 status, hdr, payload = r.status, r.headers, r.read()
             except urllib.error.HTTPError as e:
                 status, hdr, payload = e.code, e.headers, e.read()
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            except NET_ERRORS as e:
                 if attempt < 3:
-                    time.sleep(2 ** attempt)
+                    nap(self.stop, 2 ** attempt)
                     continue
                 raise NetError(str(getattr(e, "reason", e))) from None
             if status in (429, 502, 503, 504) and attempt < 5:
@@ -416,7 +517,7 @@ class Graph:
                     wait = int(hdr.get("Retry-After", 2 ** attempt))
                 except ValueError:
                     wait = 2 ** attempt
-                time.sleep(min(wait, 60))
+                nap(self.stop, max(0, min(wait, 60)))
                 continue
             if status == 401 and auth and attempt < 2:
                 self.auth.invalidate()
@@ -498,37 +599,16 @@ class Graph:
             return
         if st not in (301, 302, 303, 307, 308):
             raise GraphError(st, *_errmsg(p))
-        loc = hdr["Location"]
-        for attempt in range(3):
-            try:
-                done = 0
-                step = 64 * 1024 if (limiter is not None and limiter.rate) else 256 * 1024
-                with urllib.request.urlopen(urllib.request.Request(loc), timeout=60) as r, open(dest, "wb") as f:
-                    while True:
-                        b = r.read(step)
-                        if not b:
-                            break
-                        if limiter is not None:
-                            limiter.consume(len(b))
-                        f.write(b)
-                        done += len(b)
-                        if progress:
-                            progress(done)
-                return
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
-                if attempt == 2:
-                    raise NetError(str(getattr(e, "reason", e))) from None
-                time.sleep(2 ** attempt)
+        stream_to(hdr["Location"], dest, progress, limiter, self.stop)
 
     def upload(self, rel, local, progress=None, limiter=None):
         size = os.path.getsize(local)
         qp = urllib.parse.quote(rel)
         if size <= self.small_max:
-            if limiter is not None:
-                limiter.consume(size)
             item = self.j("PUT", f"/me/drive/root:/{qp}:/content?@microsoft.graph.conflictBehavior=replace",
                           Path(local).read_bytes(), ok=(200, 201),
-                          headers={"Content-Type": "application/octet-stream"})
+                          headers={"Content-Type": "application/octet-stream"}, limiter=limiter,
+                          progress=(lambda d: progress(min(d, size - 1), size)) if progress else None)
             if progress:
                 progress(size, size)
             return item
@@ -541,10 +621,11 @@ class Graph:
         with open(local, "rb") as f:
             while sent < size:
                 chunk = f.read(chunk_size)
-                if limiter is not None:
-                    limiter.consume(len(chunk))
+                if not chunk:                         # soubor se mezitím zkrátil
+                    raise OSError("soubor se během nahrávání změnil")
                 end = sent + len(chunk) - 1
-                st, _, p = self.req("PUT", s["uploadUrl"], chunk, auth=False, headers={
+                part = (lambda d, a=sent: progress(min(a + d, size - 1), size)) if progress else None
+                st, _, p = self.req("PUT", s["uploadUrl"], chunk, auth=False, limiter=limiter, progress=part, headers={
                     "Content-Range": f"bytes {sent}-{end}/{size}", "Content-Type": "application/octet-stream"})
                 if st in (200, 201):
                     if progress:
@@ -606,6 +687,33 @@ def sha1_file(path):
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()
+
+
+def quickxor_file(path):
+    """quickXorHash (Base64), jediný otisk obsahu, který OneDrive posílá vždy. Bajt i se přičte (XOR) na bit 11·i mod 160."""
+    block, acc, size = 160 * 6554, 0, 0
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(block)
+            if not b:
+                break
+            size += len(b)
+            acc ^= int.from_bytes(b, "little")
+    data, fold = acc.to_bytes(block, "little"), 0
+    for k in range(0, block, 160):
+        fold ^= int.from_bytes(data[k:k + 160], "little")
+    h = 0
+    for k, v in enumerate(fold.to_bytes(160, "little")):
+        h ^= v << (k * 11 % 160)
+    h = (h & ((1 << 160) - 1)) ^ (h >> 160)
+    return base64.b64encode((h ^ (size << 96)).to_bytes(20, "little")).decode()
+
+
+def is_quickxor(h):
+    try:
+        return bool(h) and len(base64.b64decode(h, validate=True)) == 20
+    except ValueError:
+        return False
 
 
 def sig(path):
@@ -770,12 +878,12 @@ def make_auth(cfg):
     return Auth(cfg)
 
 
-def make_backend(cfg, auth):
+def make_backend(cfg, auth, stop=None):
     """Klient serveru podle poskytovatele účtu (stejné rozhraní: delta, download, upload, mkdir, move, delete…)."""
     if cfg["provider"] == "pcloud":
         from odpcloud import PCloudClient
-        return PCloudClient(cfg, auth)
-    return Graph(cfg, auth)
+        return PCloudClient(cfg, auth, stop)
+    return Graph(cfg, auth, stop)
 
 
 # ---------------------------------------------------------------- synchronizační engine
@@ -783,7 +891,8 @@ class Engine:
     def __init__(self, cfg, auth, graph=None, log=None, on_active=None, on_event=None,
                  on_transfer=None, on_plan=None):
         self.cfg, self.auth = cfg, auth
-        self.g = graph or make_backend(cfg, auth)
+        self.stop = threading.Event()              # pozastavení, odhlášení nebo ukončení: přeruší i běžící přenosy
+        self.g = graph or make_backend(cfg, auth, self.stop)
         self.tag = ""
         self.log_cb = log or (lambda kind, msg: None)
         self.on_active = on_active or (lambda paths: None)
@@ -799,11 +908,16 @@ class Engine:
         self._prog = {}
         self._dl_jobs = []
         self.plan = dict(down=0, up=0, done=0, bytes=0, bytes_done=0)
-        self.stop = threading.Event()
         self.lim_down, self.lim_up = RateLimiter(self.stop), RateLimiter(self.stop)
         self.items, self.base, self.root_id = {}, {}, None
         self.active = set()
         self.warned = set()
+        self.hold = set()              # cesty, jejichž serverová změna se nepovedla: místní stav se teď nesmí odeslat
+        self.unseen = set()            # existují v počítači, ale nesynchronizují se (dočasné, odkazy, nečitelné)
+        self.dirs = []                 # složky z posledního průchodu (pro sledování změn)
+        self.errs, self.prev_errs = {}, {}
+        self.allow = False
+        self.check_account = True
         self.stats = {}
 
     # --- databáze
@@ -834,6 +948,8 @@ class Engine:
         self.db.execute("DELETE FROM items")
         self.db.execute("DELETE FROM meta")
         self.db.commit()
+        self.warned.clear()
+        self.prev_errs = {}
 
     def path_of(self, i):
         parts, cur = [], i
@@ -869,13 +985,14 @@ class Engine:
         self.on_active(snapshot)
 
     def _mass(self, n):
-        if self.cfg["allow_mass_delete"]:
+        if self.allow:
             return False
         return n > 25 and n > 0.3 * max(len(self.items), 1)
 
     def apply_limits(self):
         """Použije aktuální omezení rychlosti z nastavení (platí hned i uprostřed synchronizace)."""
-        self.apply_limits()
+        self.lim_down.set_rate(int(self.cfg["limit_down"] or 0) * 1024)
+        self.lim_up.set_rate(int(self.cfg["limit_up"] or 0) * 1024)
 
     def _trash(self, path):
         trash_path(self.cfg, path)
@@ -896,7 +1013,22 @@ class Engine:
 
     def _err(self, path, e):
         self.stats["errors"] += 1
-        self._hist("error", str(path), 0, str(e))
+        self._report(str(path), str(e) or type(e).__name__)
+
+    def _report(self, path, text):
+        """Stejná chyba se při opakovaných pokusech nezapisuje do historie pořád dokola."""
+        self.errs[path] = text
+        if self.prev_errs.get(path) != text:
+            self._hist("error", path, 0, text)
+
+    def _abort(self, text):
+        self.stats["aborted"] = True
+        self._report("", text)
+
+    def _commit(self):
+        """Ukončí zápis, aby databázi mohlo používat i okno aplikace a po pádu se nic neopakovalo."""
+        self.db.commit()
+        self._lc = time.time()
 
     def _progress(self, rel, direction, done, total):
         """Hlášení průběhu (volá se i z vláken přenosů): omezuje četnost po souborech a neposílá duplicity."""
@@ -917,40 +1049,86 @@ class Engine:
 
     # --- jeden synchronizační průchod
     def sync_once(self):
-        self.stats = dict(down=0, up=0, deleted=0, conflicts=0, moved=0, errors=0, aborted=False)
+        self.stats = dict(down=0, up=0, deleted=0, conflicts=0, moved=0, errors=0, aborted=False, stopped=False, pending=False)
         self.plan = dict(down=0, up=0, done=0, bytes=0, bytes_done=0)
         self._prog.clear()
-        self.lim_down.set_rate(int(self.cfg["limit_down"] or 0) * 1024)
-        self.lim_up.set_rate(int(self.cfg["limit_up"] or 0) * 1024)
+        self.hold, self.errs = set(), {}
+        self.allow = bool(self.cfg["allow_mass_delete"])
+        self.apply_limits()
         self.on_plan(dict(self.plan))
-        self.cfg.root.mkdir(parents=True, exist_ok=True)
+        finished = False
+        try:
+            self._cycle()
+            finished = not self.stop.is_set()
+        except Stopped:
+            pass
+        finally:
+            self.stats["stopped"] = not finished and self.stop.is_set()
+            if finished:
+                self.prev_errs = self.errs
+                self.db.execute("DELETE FROM history WHERE id < (SELECT MAX(id) FROM history) - 50000")
+                if self.allow:                        # jednorázové povolení platí pro dokončený průchod
+                    self.cfg["allow_mass_delete"] = False
+            self._commit()
+        return self.stats
+
+    def _root_lost(self):
+        """Synchronizovaná složka zmizela nebo je prázdná (odpojený disk): nesmí to vypadat jako smazání všeho."""
+        if self.allow:
+            return False
+        root = self.cfg.root
+        known = sum(1 for i, r in self.items.items()
+                    if not r["is_dir"] and r["lmtime"] is not None and not self.excluded(self.path_of(i) or ""))
+        if not root.exists():
+            return known > 0
+        return known >= 3 and not any(root.iterdir())
+
+    def _cycle(self):
         self._load()
+        if self.check_account:
+            key = self.g.account_key()
+            old = self.getmeta("account") or (None if getattr(self.g, "static_root", False) else self.root_id)
+            if key and old and key.lower() != old.lower():
+                log.info("Přihlášen jiný účet, začínám s novým seznamem souborů")
+                self.reset()
+                self._load()
+            if key:
+                self.setmeta("account", key)
+            self._commit()
+            self.check_account = False
+        if self._root_lost():
+            self._abort(f"Složka {self.cfg.root} chybí nebo je prázdná (odpojený disk?). Nic se nesmazalo. Připoj disk, "
+                        "nebo v Nastavení spusť novou kontrolu a soubory se stáhnou znovu.")
+            return
+        self.cfg.root.mkdir(parents=True, exist_ok=True)
         if not self.root_id:
             self.root_id = self.g.root_id()
             self.setmeta("root_id", self.root_id)
         link = self.getmeta("delta_link")
+        self._commit()
         try:
             delta, new_link = self.g.delta(link)
         except ResyncRequired:
             link = None
             delta, new_link = self.g.delta(None)
-        try:
-            ok = self._apply_remote(delta, full=link is None)
-            ok &= self._push_local()
-            if ok and new_link:
-                self.setmeta("delta_link", new_link)
-        finally:
-            self.db.execute("DELETE FROM history WHERE id < (SELECT MAX(id) FROM history) - 50000")
-            self.db.commit()
-            if self.cfg["allow_mass_delete"]:
-                self.cfg["allow_mass_delete"] = False
-        return self.stats
+        ok = self._apply_remote(delta, full=link is None)
+        # přerušeno uprostřed: stav v paměti ještě neodpovídá složce, nic neposílat (hrozilo by smazání na serveru)
+        if self.stop.is_set() or self.stats["aborted"]:
+            return
+        ok &= self._push_local()
+        if ok and new_link and not self.stop.is_set():
+            self.setmeta("delta_link", new_link)
 
     # --- vzdálené změny -> lokálně
     def _apply_remote(self, delta, full):
         ok = True
         self.base = {i: self.path_of(i) for i in self.items}
         changed, deleted, seen = {}, [], set()
+        last = {}
+        for d in delta:                               # platí poslední výskyt položky v seznamu změn
+            last.pop(d["id"], None)
+            last[d["id"]] = d
+        delta = list(last.values())
         for d in delta:
             i = d["id"]
             if "root" in d:
@@ -994,7 +1172,8 @@ class Engine:
             try:
                 if path is None:
                     raise ValueError("neznámá nadřazená složka")
-                if self.excluded(path):
+                self._check_name(self.items[i]["name"])
+                if self.excluded(path) or self._unstorable(path):
                     self.put(self.items[i])      # metadata ponecháme (cesty potomků), ale nic se nestahuje
                     continue
                 deferred = bool(self._apply_item(i, path, self.base.get(i), c))
@@ -1004,6 +1183,7 @@ class Engine:
                     self.items.pop(i, None)
                 else:
                     self.items[i] = c["orig"]
+                self.hold.update(x for x in (path, self.base.get(i)) if x)
                 self._err(path or i, e)
             finally:
                 if is_file and not deferred:
@@ -1015,8 +1195,9 @@ class Engine:
 
     def _run_jobs(self, jobs, work, finish, failed):
         """Síťové části přenosů běží paralelně; změny stavu a databáze se dělají jen v tomto (hlavním) vlákně."""
-        ok = True
+        ok, fatal = True, None
         workers = max(1, min(8, int(self.cfg["max_parallel"] or 1)))
+        self._commit()
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="od-xfer") as ex:
             futs = {ex.submit(work, j): j for j in jobs}
             try:
@@ -1029,11 +1210,18 @@ class Engine:
                             failed(j, None)
                         else:
                             finish(j, res)
-                    except Stopped:
+                            self._commit()
+                    except (Stopped, CancelledError):
                         ok = False
                         failed(j, None)
-                    except (NetError, AuthError):
-                        raise
+                    except (NetError, AuthError) as e:
+                        # další přenosy nezačínat, ale výsledky už běžících ještě zapsat (jinak by vznikaly falešné konflikty)
+                        ok = False
+                        failed(j, None)
+                        if fatal is None:
+                            fatal = e
+                            for f in futs:
+                                f.cancel()
                     except (GraphError, OSError, ValueError) as e:
                         ok = False
                         failed(j, e)
@@ -1041,13 +1229,14 @@ class Engine:
                 for f in futs:
                     f.cancel()
                 raise
+        if fatal is not None:
+            raise fatal
         return ok
 
     def _remote_deletes(self, ids):
         if self._mass(len(ids)):
-            self.stats["aborted"] = True
-            self._hist("error", "", 0, f"Server hlásí smazání {len(ids)} položek – zastaveno z bezpečnostních "
-                                       "důvodů. Potvrď v přehledu, pokud je to záměr.")
+            self._abort(f"Server hlásí smazání {len(ids)} položek – zastaveno z bezpečnostních důvodů. "
+                        "Potvrď v přehledu, pokud je to záměr.")
             return False
         children = defaultdict(list)
         for i, r in self.items.items():
@@ -1062,6 +1251,8 @@ class Engine:
             stack += [(c, False) for c in children.get(i, [])]
         root = self.cfg.root
         for i in order:
+            if self.stop.is_set():
+                return False
             r, path = self.items.get(i), self.base.get(i)
             if r is None:
                 continue
@@ -1107,9 +1298,7 @@ class Engine:
                 return False
             return self._queue_download(i, dst, path, c)
         if row["lmtime"] is None:
-            if not c["sha1"] and hasattr(self.g, "sha1_of") and os.path.getsize(dst) == c["size"]:
-                c["sha1"] = self.g.sha1_of(i)             # poskytovatel bez hashe v seznamu změn (pCloud): zjistit na požádání
-            if self._same(dst, c):
+            if self._same_content(i, dst, c):
                 self._mark(i, dst, c)
                 return False
             self._conflict(dst, path)
@@ -1120,14 +1309,37 @@ class Engine:
             return False
         if sig(dst) == (row["lsize"], row["lmtime"]):
             return self._queue_download(i, dst, path, c)
+        if self._same_content(i, dst, c):                 # obě strany se změnily stejně: to není konflikt
+            self._mark(i, dst, c)
+            return False
         self._conflict(dst, path)
         return self._queue_download(i, dst, path, c)
 
-    @staticmethod
-    def _same(dst, c):
+    def _same_content(self, i, dst, c):
+        """Je místní soubor shodný se serverovým? Porovnává obsah, ne jen velikost."""
         if os.path.getsize(dst) != c["size"]:
             return False
-        return not c["sha1"] or sha1_file(dst).lower() == c["sha1"].lower()
+        if not c["sha1"] and hasattr(self.g, "sha1_of"):
+            c["sha1"] = self.g.sha1_of(i)                 # poskytovatel bez otisku v seznamu změn (pCloud): zjistit na požádání
+        if c["sha1"]:
+            return sha1_file(dst).lower() == c["sha1"].lower()
+        if is_quickxor(c["rhash"]):
+            return quickxor_file(dst) == c["rhash"]
+        return c["size"] == 0                             # bez otisku se shoda nedá ověřit: raději ponechat obě verze
+
+    @staticmethod
+    def _check_name(name):
+        if not name or name in (".", "..") or "/" in name or "\0" in name or (IS_WIN and "\\" in name):
+            raise ValueError("neplatný název na serveru")
+
+    def _unstorable(self, path):
+        """Windows neumí uložit některé názvy; takové položky se vynechají, na serveru zůstanou beze změny."""
+        if not IS_WIN or not any(bad_name(x) for x in path.split("/")):
+            return False
+        if path not in self.warned:
+            self.warned.add(path)
+            self._hist("error", path, 0, "Název nejde ve Windows uložit, soubor zůstává jen na serveru")
+        return True
 
     def _mark(self, i, dst, c):
         row = self.items[i]
@@ -1179,9 +1391,10 @@ class Engine:
             self.items.pop(i, None)
         else:
             self.items[i] = c["orig"]
+        self.hold.update(x for x in (j["rel"], self.base.get(i)) if x)
         if e is not None:
             self._err(j["rel"], e)
-        self._plan(done=1, bytes_done=c["size"])
+            self._plan(done=1, bytes_done=c["size"])
 
     def _conflict(self, dst, rel):
         stamp = time.strftime("%Y-%m-%d")
@@ -1202,20 +1415,27 @@ class Engine:
     # --- lokální změny -> server
     def _scan(self):
         root, out, stack = self.cfg.root, {}, [""]
+        self.unseen = set()
         while stack:
             rel = stack.pop()
             try:
                 entries = list(os.scandir(root / rel if rel else root))
-            except OSError:
+            except OSError as e:
+                if not rel:
+                    raise
+                self.unseen.add(rel)                      # nečitelná složka není smazaná složka
+                self._err(rel, e)
                 continue
             for e in entries:
                 r = f"{rel}/{e.name}" if rel else e.name
                 if ignored(e.name) or e.is_symlink():
+                    self.unseen.add(r)
                     continue
                 if bad_name(e.name):
+                    self.unseen.add(r)
                     if r not in self.warned:
                         self.warned.add(r)
-                        self._hist("error", r, 0, "Název není na OneDrive povolen, přeskočeno")
+                        self._hist("error", r, 0, f"Název není na {BRAND['service']} povolen, přeskočeno")
                     continue
                 if self.excluded(r):
                     continue
@@ -1226,9 +1446,21 @@ class Engine:
                     elif e.is_file(follow_symlinks=False):
                         st = e.stat(follow_symlinks=False)
                         out[r] = (False, st.st_size, st.st_mtime_ns)
+                    else:
+                        self.unseen.add(r)
                 except OSError:
-                    pass
+                    self.unseen.add(r)
+        self.dirs = [p for p, v in out.items() if v[0]]
         return out
+
+    @staticmethod
+    def _under(path, group):
+        """Je cesta nebo některá její nadřazená složka ve skupině?"""
+        while path:
+            if path in group:
+                return True
+            path = path.rpartition("/")[0]
+        return False
 
     def _tracked(self):
         path2id = {}
@@ -1240,7 +1472,8 @@ class Engine:
 
     def _missing(self, local, path2id):
         return {p for p, i in path2id.items()
-                if p not in local and self.items[i]["lmtime"] is not None and not self.excluded(p)}
+                if p not in local and self.items[i]["lmtime"] is not None and not self.excluded(p)
+                and not self._under(p, self.unseen) and not self._under(p, self.hold)}
 
     def _do_move(self, item_id, old, new, path2id):
         """Přejmenování/přesun na serveru bez nového nahrání obsahu. False = nepovedlo se (použije se smazání + nahrání)."""
@@ -1318,8 +1551,12 @@ class Engine:
     def _push_local(self):
         ok = True
         local = self._scan()
+        if self.hold:
+            local = {p: v for p, v in local.items() if not self._under(p, self.hold)}
         path2id = self._tracked()
         missing = self._missing(local, path2id)
+        if self.stop.is_set():
+            return False
         # 1) přejmenované / přesunuté složky
         if missing and self._move_dirs(local, path2id, missing):
             path2id = self._tracked()
@@ -1345,13 +1582,18 @@ class Engine:
         # 4) lokálně smazané -> smazat na serveru
         if missing:
             if self._mass(len(missing)):
-                self.stats["aborted"] = True
                 ok = False
-                self._hist("error", "", 0, f"Lokálně zmizelo {len(missing)} položek – mazání na serveru zastaveno z "
-                                           "bezpečnostních důvodů (odpojený disk?). Potvrď v přehledu, pokud je to záměr.")
+                self._abort(f"V počítači zmizelo {len(missing)} položek – mazání na serveru zastaveno z bezpečnostních "
+                            "důvodů (odpojený disk?). Potvrď v přehledu, pokud je to záměr.")
             else:
                 for p in sorted(missing):
+                    if self.stop.is_set():
+                        return False
                     if p.rpartition("/")[0] in missing:
+                        continue
+                    if self.items[path2id[p]]["is_dir"] and any(
+                            self._under(h, {p}) for h in self.hold):       # uvnitř je nedokončená změna ze serveru
+                        ok = False
                         continue
                     try:
                         self.g.delete(path2id[p])
@@ -1362,7 +1604,8 @@ class Engine:
                     for q in [q for q in path2id if q == p or q.startswith(p + "/")]:
                         self.drop(path2id[q])
                     self.stats["deleted"] += 1
-                    self._hist("del", p, 0, "Smazáno na OneDrive")
+                    self._hist("del", p, 0, f"Smazáno na {BRAND['service']}")
+                    self._commit()
         # 5) nahrání (paralelně)
         ups = []
         for p in sorted(local, key=lambda x: (x.count("/"), x)):
@@ -1372,6 +1615,8 @@ class Engine:
             i = path2id.get(p)
             if self._needs_upload(self.items.get(i) if i else None, local[p]):
                 ups.append({"rel": p, "size": size, "mt": mt})
+            elif not i or (size, mt) != (self.items[i]["lsize"], self.items[i]["lmtime"]):
+                self.stats["pending"] = True              # soubor se právě zapisuje: zkusit znovu za chvíli
         self._plan(up=len(ups), bytes=sum(j["size"] for j in ups))
         if self.stop.is_set():
             return False
@@ -1384,13 +1629,17 @@ class Engine:
         _, size, mt = v
         if row and (size, mt) == (row["lsize"], row["lmtime"]):
             return False
-        return time.time() - mt / 1e9 >= 2        # soubor se ještě nezapisuje
+        return abs(time.time() - mt / 1e9) >= 2   # soubor se právě nezapisuje (čas v budoucnosti nevadí)
 
     def _up_work(self, j):
         if self.stop.is_set():
             return None
         rel = j["rel"]
         path = self.cfg.root / rel
+        try:
+            j["size"], j["mt"] = sig(path)
+        except FileNotFoundError:                         # mezitím smazán: vyřeší další průchod
+            return None
         self._active(path, True)
         try:
             return self.g.upload(rel, path, lambda d, t: self._progress(rel, "up", d, t), self.lim_up)
@@ -1411,4 +1660,4 @@ class Engine:
     def _up_failed(self, j, e):
         if e is not None:
             self._err(j["rel"], e)
-        self._plan(done=1, bytes_done=j["size"])
+            self._plan(done=1, bytes_done=j["size"])

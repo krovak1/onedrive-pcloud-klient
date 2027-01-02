@@ -13,9 +13,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QProcess, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices, QGuiApplication, QTextFormat
-from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame,
-                             QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
+from PyQt6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QShortcut, QTextFormat
+from PyQt6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame,
+                             QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
                              QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy,
                              QSpinBox, QStackedWidget, QTableView, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -28,7 +28,7 @@ except ImportError:
 
 import odwidgets as W
 from odbrand import BRAND  # noqa: E402
-from odcore import CONF_DIR, SCHEMA, build_merged, diff_segments, read_text
+from odcore import CONF_DIR, SCHEMA, build_merged, diff_segments, make_backend, read_text
 from odwidgets import (BarChart, C, Card, Donut, Dot, IconLabel, RoundIcon, StatusRing, Toggle, hline, icon,
                        kind_style, label)
 
@@ -38,7 +38,7 @@ PNAME = BRAND["service"]                # OneDrive | pCloud
 
 def _p(text):
     return text.replace("OneDrive", PNAME)
-VERSION = "4.1.6"
+VERSION = "5.0.0"
 PG_HOME, PG_ACT, PG_CONF, PG_HIST, PG_LOGS, PG_SET = range(6)     # pořadí stránek v postranním panelu
 WEEKDAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
 TEXTS = {"idle": "Vše je aktuální", "syncing": "Synchronizuji…", "paused": "Synchronizace pozastavena",
@@ -136,12 +136,17 @@ def open_in_folder(root, rel):
 
 
 # ---------------------------------------------------------------- vlákna
+_TASKS = set()
+
+
 class Task(QThread):
     result = pyqtSignal(object, str)
 
     def __init__(self, fn, parent=None):
-        super().__init__(parent)
+        super().__init__()                     # bez rodiče: zavření dialogu nesmí zničit běžící vlákno
         self.fn = fn
+        _TASKS.add(self)
+        self.finished.connect(lambda: _TASKS.discard(self))
 
     def run(self):
         try:
@@ -263,7 +268,7 @@ class HistoryModel(QAbstractTableModel):
 # ---------------------------------------------------------------- přihlášení ve vestavěném okně
 if HAVE_WEB:
 
-    def web_diagnostics(view, page, info, log=logging.getLogger("onedrive")):
+    def web_diagnostics(view, page, info, log=logging.getLogger("odnative")):
         """Při bílé stránce aspoň zjistit proč: chyba načtení / pád procesu WebEngine se zapíše do logu a ukáže v okně."""
         def loaded(ok):
             if not ok:
@@ -435,8 +440,8 @@ def event_row(kind, path, size, note, ts):
     lay = QHBoxLayout(w)
     lay.setContentsMargins(0, 8, 0, 8)
     lay.setSpacing(12)
-    ic, col, name = kind_style(kind)
-    lay.addWidget(RoundIcon(ic, col, 32))
+    ic, _col, name = kind_style(kind)
+    lay.addWidget(RoundIcon(ic, W.KIND_TILE.get(kind, "muted"), 32))
     box = QVBoxLayout()
     box.setSpacing(1)
     p = Path(path) if path else None
@@ -537,39 +542,58 @@ class DashboardPage(Page):
         lay.addWidget(self.cbanner)
 
         # hlavní karta
-        hero = Card()
+        hero = Card(name="hero")
+        hero.lay.setContentsMargins(22, 20, 22, 18)
+        hero.lay.setSpacing(16)
         hl = QHBoxLayout()
         hl.setSpacing(20)
         self.ring = StatusRing(92)
         hl.addWidget(self.ring)
         col = QVBoxLayout()
-        col.setSpacing(4)
-        self.title_lb = label("", "h1")
+        col.setSpacing(6)
+        self.title_lb = label("", "state")
         self.sub_lb = ElideLabel("", "muted", Qt.TextElideMode.ElideRight)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.setTextVisible(False)
+        keep = self.bar.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)                 # karta při zobrazení ukazatele neposkočí
+        self.bar.setSizePolicy(keep)
         self.bar.setVisible(False)
+        col.addStretch(1)
         for w in (self.title_lb, self.sub_lb, self.bar):
             col.addWidget(w)
+        col.addStretch(1)
         hl.addLayout(col, 1)
-        btns = QVBoxLayout()
+        pc = QVBoxLayout()
+        pc.setSpacing(4)
+        self.pause_btn = W.PlayButton(62)
+        self.pause_btn.clicked.connect(ctl.toggle_pause)
+        self.pause_lb = label("", "small")
+        self.pause_lb.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.pause_lb.setMinimumWidth(84)
+        pc.addStretch(1)
+        pc.addWidget(self.pause_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        pc.addWidget(self.pause_lb)
+        pc.addStretch(1)
+        hl.addLayout(pc)
+        hero.lay.addLayout(hl)
+        btns = QHBoxLayout()
         btns.setSpacing(8)
         self.sync_btn = QPushButton(" Synchronizovat teď")
         self.sync_btn.setObjectName("primary")
-        self.sync_btn.setIcon(icon("refresh", "#ffffff", 18))
         self.sync_btn.clicked.connect(ctl.sync_now)
-        self.pause_btn = QPushButton(" Pozastavit")
-        self.pause_btn.setIcon(icon("pause", None, 18))
-        self.pause_btn.clicked.connect(ctl.toggle_pause)
-        open_btn = QPushButton(" Otevřít složku")
-        open_btn.setIcon(icon("folder", None, 18))
-        open_btn.clicked.connect(ctl.open_folder)
-        for b in (self.sync_btn, self.pause_btn, open_btn):
+        self.open_btn = QPushButton(" Otevřít složku")
+        self.open_btn.clicked.connect(ctl.open_folder)
+        self.web_btn = QPushButton(_p(" Otevřít OneDrive na webu"))
+        self.web_btn.clicked.connect(ctl.open_web)
+        for b in (self.sync_btn, self.open_btn, self.web_btn):
             btns.addWidget(b)
-        hl.addLayout(btns)
-        hero.lay.addLayout(hl)
+        btns.addStretch(1)
+        hero.lay.addLayout(btns)
         lay.addWidget(hero)
+        W.BUS.changed.connect(self.repaint_icons)
+        self.repaint_icons()
 
         # dlaždice
         tiles = QHBoxLayout()
@@ -658,6 +682,12 @@ class DashboardPage(Page):
     def on_show(self):
         self.refresh_data()
 
+    def repaint_icons(self):
+        self.sync_btn.setIcon(icon("refresh", W.on_accent(), 18))
+        self.open_btn.setIcon(icon("folder", "warn", 18))
+        self.web_btn.setIcon(icon("external", "accent", 18))
+        QTimer.singleShot(0, self.refresh_data)            # řádky a graf v barvách nového motivu
+
     def showEvent(self, e):
         super().showEvent(e)
         QTimer.singleShot(0, self.relayout)       # po zobrazení a použití stylů znovu přepočítat rozvržení
@@ -705,17 +735,19 @@ class DashboardPage(Page):
             if ctl.next_at > time.time():
                 sub += f" · další kontrola za {int(ctl.next_at - time.time())} s"
         elif st == "paused":
-            sub = "Změny se nepřenášejí, dokud synchronizaci nezapneš."
+            sub = "Nic se nepřenáší. Synchronizace se spustí, až klikneš na Pokračovat."
         elif st == "offline":
             sub = "Bez internetu. Zkusím to znovu automaticky."
         else:
             sub = ctl.alert or "Podrobnosti najdeš v historii a v lozích."
         self.sub_lb.setText(sub)
         self.bar.setVisible(show_bar)
-        self.sync_btn.setEnabled(st not in ("syncing", "noauth"))
+        self.sync_btn.setEnabled(st not in ("syncing", "noauth", "paused"))
         paused = ctl.paused
-        self.pause_btn.setText(" Pokračovat" if paused else " Pozastavit")
-        self.pause_btn.setIcon(icon("play" if paused else "pause", None, 18))
+        self.pause_btn.set_glyph("play" if paused else "pause",
+                                 "Pokračovat v synchronizaci" if paused else "Pozastavit synchronizaci")
+        self.pause_btn.setEnabled(st != "noauth")
+        self.pause_lb.setText("Pokračovat" if paused else "Pozastavit")
 
     def refresh_data(self):
         try:
@@ -786,7 +818,7 @@ class ActivityPage(Page):
 
     def __init__(self, ctl):
         super().__init__()
-        self.ctl, self.rows, self.feed_count = ctl, {}, 0
+        self.ctl, self.rows, self.new = ctl, {}, deque(maxlen=120)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         inner = QWidget()
@@ -831,10 +863,10 @@ class ActivityPage(Page):
         ctl.plan_changed.connect(self.on_plan)
         self.relayout = lambda: fit_scroll(self.inner)
         ctl.evt.connect(self.on_event)
-        ctl.state_changed.connect(lambda s: self.on_plan(ctl.plan))
+        ctl.state_changed.connect(self.on_state)
         self.tick = QTimer(self)
         self.tick.setInterval(500)
-        self.tick.timeout.connect(lambda: self.on_plan(ctl.plan))
+        self.tick.timeout.connect(self.on_tick)
         self.tick.start()
 
     def showEvent(self, e):
@@ -843,6 +875,8 @@ class ActivityPage(Page):
         QTimer.singleShot(300, self.relayout)
 
     def on_transfer(self, info):
+        if self.ctl.paused:
+            return
         row = self.rows.get(info["path"])
         if row is None:
             row = self.rows[info["path"]] = TransferRow(info)
@@ -863,17 +897,31 @@ class ActivityPage(Page):
         if row is not None and kind in ("up", "down"):     # soubor je dokončen – ukazatel nikdy nezůstane viset
             row.finish()
             QTimer.singleShot(1000, lambda p=path: self.drop_row(p))
+        self.new.append((kind, path, size, note, ts))      # do okna se přidají najednou, tisíce souborů ho nezaseknou
+
+    def on_tick(self):
+        if not self.isVisible():
+            return
+        self.on_plan(self.ctl.plan)
+        if not self.new:
+            return
+        for ev in self.new:
+            self.feed.insertWidget(0, event_row(*ev))
+        self.new.clear()
+        while self.feed.count() > 120:
+            w = self.feed.takeAt(self.feed.count() - 1).widget()
+            w.setParent(None)
+            w.deleteLater()
         self.feed_empty.setVisible(False)
-        self.feed.insertWidget(0, event_row(kind, path, size, note, ts))
         self.feed_card.layout().invalidate()
         self.feed_card.updateGeometry()
         fit_scroll(self.inner)
-        self.feed_count += 1
-        if self.feed_count > 120:
-            w = self.feed.takeAt(self.feed.count() - 1).widget()
-            if w:
-                w.deleteLater()
-            self.feed_count -= 1
+
+    def on_state(self, s):
+        if s != "syncing":                                  # pozastaveno nebo hotovo: nedokončené přenosy nezůstanou viset
+            for path in list(self.rows):
+                self.drop_row(path)
+        self.on_plan(self.ctl.plan)
 
     def on_plan(self, pl):
         ctl = self.ctl
@@ -881,11 +929,12 @@ class ActivityPage(Page):
         if ctl.state == "syncing" and total:
             self.head.setText(f"Synchronizace běží – {pl['done']} z {total} souborů")
             self.bar.setValue(int(1000 * ctl.fraction()))
-            parts = [f"{fmt_size(pl['bytes_done'])} z {fmt_size(pl['bytes'])}"]
+            moved = min(pl["bytes"], pl["bytes_done"] + sum(ctl.partial.values()))
+            parts = [f"{fmt_size(moved)} z {fmt_size(pl['bytes'])}"]
             sp = ctl.meter.speed()
             if sp > 0:
                 parts.append(fmt_speed(sp))
-                remain = max(pl["bytes"] - pl["bytes_done"], 0)
+                remain = max(pl["bytes"] - moved, 0)
                 if remain:
                     parts.append(f"zbývá asi {fmt_eta(remain / sp)}")
             self.detail.setText(" · ".join(parts))
@@ -920,7 +969,7 @@ class VersionBox(QFrame):
         lay.addWidget(self.size_lb)
         lay.addWidget(self.time_lb)
         self.open_btn = QPushButton(" Otevřít")
-        self.open_btn.setIcon(icon("external", None, 18))
+        self.open_btn.setIcon(icon("external", "accent", 18))
         lay.addWidget(self.open_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
     def set(self, info, abs_path):
@@ -999,9 +1048,9 @@ class ConflictsPage(Page):
         tr = QHBoxLayout()
         tr.setSpacing(8)
         self.b_compare = QPushButton(" Porovnat…")
-        self.b_compare.setIcon(icon("search", None, 18))
+        self.b_compare.setIcon(icon("search", "accent", 18))
         self.b_merge = QPushButton(" Sloučit…")
-        self.b_merge.setIcon(icon("swap", None, 18))
+        self.b_merge.setIcon(icon("swap", "ok", 18))
         tr.addWidget(self.b_compare)
         tr.addWidget(self.b_merge)
         tr.addStretch(1)
@@ -1078,7 +1127,7 @@ class ConflictsPage(Page):
     def apply(self, c, action, merged=None):
         try:
             self.ctl.conflicts.resolve(c["id"], action, merged)
-        except (OSError, ValueError, KeyError) as e:
+        except (OSError, ValueError, KeyError, sqlite3.Error) as e:
             QMessageBox.warning(self, APP, f"Konflikt se nepodařilo vyřešit: {e}")
             return
         self.cur = None
@@ -1277,10 +1326,10 @@ class HistoryPage(Page):
         head = QHBoxLayout()
         head.addLayout(page_header("Historie", "Všechny provedené změny, uložené i po restartu"), 1)
         exp = QPushButton(" Export CSV")
-        exp.setIcon(icon("down", None, 18))
+        exp.setIcon(icon("down", "ok", 18))
         exp.clicked.connect(self.export)
         clr = QPushButton(" Vymazat")
-        clr.setIcon(icon("trash", None, 18))
+        clr.setIcon(icon("trash", "err", 18))
         clr.setObjectName("danger")
         clr.clicked.connect(self.clear)
         head.addWidget(exp)
@@ -1359,7 +1408,7 @@ class HistoryPage(Page):
         n = self.model.rowCount()
         self.empty.setVisible(n == 0)
         self.table.setVisible(n > 0)
-        self.count.setText(f"{n} záznamů" + (" (zobrazeno posledních 3000)" if n >= 3000 else ""))
+        self.count.setText(f"{n} {plural(n, 'záznam', 'záznamy', 'záznamů')}" + (" (zobrazeno posledních 3000)" if n >= 3000 else ""))
 
     def open_row(self, r):
         path = self.model.rows[r][2]
@@ -1380,19 +1429,26 @@ class HistoryPage(Page):
         m.exec(self.table.viewport().mapToGlobal(pos))
 
     def export(self):
-        fn, _ = QFileDialog.getSaveFileName(self, "Exportovat historii", "historie-onedrive.csv", "CSV (*.csv)")
+        fn, _ = QFileDialog.getSaveFileName(self, "Exportovat historii", f"historie-{BRAND['id']}.csv", "CSV (*.csv)")
         if not fn:
             return
-        with open(fn, "w", newline="", encoding="utf-8-sig") as f:
-            w = csv.writer(f, delimiter=";")
-            w.writerow(["Čas", "Akce", "Soubor", "Velikost (B)", "Poznámka"])
-            for ts, kind, path, size, note in self.ctl.hist.query(self.kinds, self.search.text().strip(), 200000):
-                w.writerow([datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S"), kind_style(kind)[2], path, size, note])
+        try:
+            rows = self.ctl.hist.query(self.kinds, self.search.text().strip(), 200000)
+            with open(fn, "w", newline="", encoding="utf-8-sig") as f:
+                w = csv.writer(f, delimiter=";")
+                w.writerow(["Čas", "Akce", "Soubor", "Velikost (B)", "Poznámka"])
+                for ts, kind, path, size, note in rows:
+                    w.writerow([datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S"), kind_style(kind)[2], path, size, note])
+        except (OSError, sqlite3.Error) as e:
+            QMessageBox.warning(self, APP, f"Export se nepodařil: {e}")
 
     def clear(self):
         if QMessageBox.question(self, APP, "Opravdu smazat celou historii? Soubory se nezmění.") \
                 == QMessageBox.StandardButton.Yes:
-            self.ctl.hist.clear()
+            try:
+                self.ctl.hist.clear()
+            except sqlite3.Error:
+                QMessageBox.warning(self, APP, "Historie se právě zapisuje, zkus to za chvíli znovu.")
             self.reload()
 
 
@@ -1412,7 +1468,7 @@ class LogsPage(Page):
         for text, ic, fn in (("Kopírovat", "copy", self.copy_all), ("Uložit…", "down", self.save),
                              ("Otevřít složku", "folder", ctl.open_config_dir), ("Vymazat", "trash", self.clear)):
             b = QPushButton(" " + text)
-            b.setIcon(icon(ic, None, 18))
+            b.setIcon(icon(ic, {"copy": "accent", "down": "ok", "folder": "warn", "trash": "err"}[ic], 18))
             b.clicked.connect(fn)
             head.addWidget(b)
         lay.addLayout(head)
@@ -1471,7 +1527,7 @@ class LogsPage(Page):
         shown = [r for r in self.buf if self._match(r)]
         self.view.appendHtml("<br>".join(self._html(r) for r in shown) if shown else "")
         self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
-        self.info.setText(f"{len(shown)} z {len(self.buf)} řádků · soubor s logem: {self.ctl.cfg.dir / 'onedrive-klient.log'}")
+        self.info.setText(f"{len(shown)} z {len(self.buf)} řádků · soubor s logem: {self.ctl.cfg.dir / (BRAND['cmd'] + '.log')}")
 
     def on_show(self):
         self.render()
@@ -1483,7 +1539,7 @@ class LogsPage(Page):
         QGuiApplication.clipboard().setText(self._text())
 
     def save(self):
-        fn, _ = QFileDialog.getSaveFileName(self, "Uložit log", "onedrive-klient.log", "Text (*.log *.txt)")
+        fn, _ = QFileDialog.getSaveFileName(self, "Uložit log", BRAND["cmd"] + ".log", "Text (*.log *.txt)")
         if fn:
             Path(fn).write_text(self._text(), encoding="utf-8")
 
@@ -1611,7 +1667,7 @@ class FoldersDialog(QDialog):
 
     def __init__(self, ctl, parent=None):
         super().__init__(parent)
-        self.ctl, self.tasks, self.loaded_parents = ctl, [], set()
+        self.ctl, self.tasks, self.loaded_parents, self.closed = ctl, [], set(), False
         self.old = [e.strip("/") for e in ctl.cfg["exclude"]]
         self.setWindowTitle("Výběr složek")
         self.resize(480, 560)
@@ -1645,16 +1701,19 @@ class FoldersDialog(QDialog):
         return any(p == e.lower() or p.startswith(e.lower() + "/") for e in self.old)
 
     def load(self, parent_item, rel):
-        eng = self.ctl.worker.engine
-        if eng is None:
-            self.msg.setText("Engine ještě neběží, zkus to za chvíli.")
-            return
-        t = Task(lambda: eng.g.child_folders(rel), self)
+        g = make_backend(self.ctl.cfg, self.ctl.auth)        # vlastní spojení: funguje i při pozastavené synchronizaci
+        t = Task(lambda: g.child_folders(rel), self)
         t.result.connect(lambda names, err, pi=parent_item, r=rel: self.loaded(pi, r, names, err))
         self.tasks.append(t)
         t.start()
 
+    def done(self, r):
+        self.closed = True
+        super().done(r)
+
     def loaded(self, pi, rel, names, err):
+        if self.closed:
+            return
         if err:
             self.msg.setText("Složky se nepodařilo načíst: " + err)
             return
@@ -1665,7 +1724,7 @@ class FoldersDialog(QDialog):
             path = f"{rel}/{n}".strip("/")
             it = QTreeWidgetItem([n])
             it.setData(0, Qt.ItemDataRole.UserRole, path)
-            it.setIcon(0, icon("folder", None, 18))
+            it.setIcon(0, icon("folder", "warn", 18))
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(0, Qt.CheckState.Unchecked if self.excluded(path) else Qt.CheckState.Checked)
             ph = QTreeWidgetItem([""])
@@ -1678,9 +1737,6 @@ class FoldersDialog(QDialog):
         if pi is not None and pi.childCount() and pi.child(0).data(0, Qt.ItemDataRole.UserRole) == self.PH:
             pi.removeChild(pi.child(0))
         self.tree.blockSignals(False)
-        # složka bez podsložek: odstraní se šipka
-        for k in range(self.tree.topLevelItemCount()):
-            pass
 
     def on_expand(self, it):
         if it.childCount() == 1 and it.child(0).data(0, Qt.ItemDataRole.UserRole) == self.PH:
@@ -1779,14 +1835,16 @@ class SettingsPage(Page):
 
         # synchronizace
         self.dir_lb = ElideLabel(str(cfg.root), "muted", Qt.TextElideMode.ElideMiddle)
-        self.dir_lb.setMinimumWidth(240)
+        self.dir_lb.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         chg = QPushButton("Změnit…")
         chg.clicked.connect(self.change_dir)
         dir_w = QWidget()
         dl = QHBoxLayout(dir_w)
         dl.setContentsMargins(0, 0, 0, 0)
-        dl.addWidget(self.dir_lb)
+        dl.setSpacing(12)
+        dl.addWidget(self.dir_lb, 1)
         dl.addWidget(chg)
+        dir_w.setMinimumWidth(400)
         sel = QPushButton("Vybrat složky…")
         sel.clicked.connect(self.pick_folders)
         self.interval = QSpinBox()
@@ -1827,9 +1885,10 @@ class SettingsPage(Page):
         self.t_notif = Toggle(bool(cfg["notifications"]))
         self.t_notif.toggled.connect(lambda v: self.set("notifications", v))
         self.theme = QComboBox()
-        self.theme.addItems(["Tmavý", "Světlý"])
-        self.theme.setCurrentIndex(0 if cfg["theme"] == "dark" else 1)
-        self.theme.currentIndexChanged.connect(lambda i: ctl.set_theme("dark" if i == 0 else "light"))
+        for key, name in W.THEME_NAMES.items():
+            self.theme.addItem(name, key)
+        self.theme.setCurrentIndex(max(0, self.theme.findData(cfg["theme"])))
+        self.theme.currentIndexChanged.connect(lambda i: ctl.set_theme(self.theme.itemData(i)))
         self.loglvl = QComboBox()
         self.loglvl.addItems(["Informace", "Ladění (podrobné)"])
         self.loglvl.setCurrentIndex(1 if cfg["log_level"] == "DEBUG" else 0)
@@ -1849,7 +1908,7 @@ class SettingsPage(Page):
         sys_rows = [
             setting_row("Spouštět po přihlášení do systému", "Aplikace se spustí minimalizovaná do lišty.", self.t_auto),
             setting_row("Upozornění", "Oznámení o konfliktech a chybách.", self.t_notif),
-            setting_row("Vzhled", "", self.theme),
+            setting_row("Vzhled", "Stejné motivy jako v AudioForge a NewsForge.", self.theme),
             setting_row("Podrobnost logu v souboru", "V okně Logy je vždy vidět vše.", self.loglvl)]
         if _sys.platform.startswith("linux"):
             sys_rows.append(setting_row("Integrace s Dolphinem (KDE)",
@@ -1871,11 +1930,21 @@ class SettingsPage(Page):
         self.cid.editingFinished.connect(lambda: self.set("client_id", self.cid.text().strip()))
         cfgb = QPushButton("Otevřít")
         cfgb.clicked.connect(ctl.open_config_dir)
-        section("Pokročilé", [
-            setting_row("Vlastní Client ID", "Jen pokud máš vlastní registraci aplikace v Microsoft Entra.", self.cid),
+        section("Pokročilé", ([] if PNAME == "pCloud" else [
+            setting_row("Vlastní Client ID", "Jen pokud máš vlastní registraci aplikace v Microsoft Entra.", self.cid)]) + [
             setting_row("Složka s nastavením a logy", str(cfg.dir), cfgb),
             setting_row(f"{APP} {VERSION}", f"Samostatný klient {PNAME} pro Linux a Windows.", label(""))])
         lay.addStretch(1)
+        for w in inner.findChildren(QWidget):
+            if isinstance(w, (QSpinBox, QComboBox)):        # kolečko myši posouvá stránku, nemění hodnoty
+                w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                w.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == ev.Type.Wheel and not obj.hasFocus():
+            ev.ignore()
+            return True
+        return super().eventFilter(obj, ev)
 
     def set(self, key, value, wake=False):
         self.ctl.cfg[key] = value
@@ -1893,17 +1962,15 @@ class SettingsPage(Page):
         if QMessageBox.question(self, APP, f"Soubory se budou synchronizovat do:\n{d}\n\nSpustí se nová kontrola. Pokračovat?") \
                 != QMessageBox.StandardButton.Yes:
             return
-        self.ctl.cfg["sync_dir"] = d
         self.dir_lb.setText(d)
-        self.ctl.request_reset()
+        self.ctl.request_reset({"sync_dir": d})
 
     def pick_folders(self):
         dlg = FoldersDialog(self.ctl, self)
         if dlg.exec():
             new = dlg.result_excludes()
             if sorted(new) != sorted(self.ctl.cfg["exclude"]):
-                self.ctl.cfg["exclude"] = new
-                self.ctl.request_reset()
+                self.ctl.request_reset({"exclude": new})
 
     def rescan(self):
         self.ctl.request_reset()
@@ -1940,6 +2007,7 @@ class SettingsPage(Page):
 class LoginPage(Page):
     def __init__(self, ctl):
         super().__init__()
+        self.wait_btn, self.wait_text = None, ""
         self.ctl = ctl
         outer = QVBoxLayout(self)
         outer.addStretch(1)
@@ -1949,17 +2017,17 @@ class LoginPage(Page):
         card.setFixedWidth(470)
         card.lay.setContentsMargins(34, 32, 34, 30)
         card.lay.setSpacing(14)
-        ring = StatusRing(96)
-        ring.set_state("syncing")
-        card.lay.addWidget(ring, 0, Qt.AlignmentFlag.AlignHCenter)
+        logo = label()
+        logo.setPixmap(W.svg_pixmap(W.app_svg(), 84))
+        card.lay.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
         self.pcloud = PNAME == "pCloud"
         t = label(APP, "h1")
         t.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         card.lay.addWidget(t)
         d = label("Přihlas se e-mailem a heslem k pCloudu. Heslo se pošle jen serveru pCloudu, "
                   "aplikace si uloží pouze přístupový token." if self.pcloud else
-                  "Přihlas se svým Microsoft účtem. Jméno a heslo napíšeš přímo na přihlašovací stránku Microsoftu "
-                  "v okně aplikace – heslo aplikace nikdy nevidí.", "muted", True)
+                  "Přihlas se svým Microsoft účtem. Přihlašovací stránka Microsoftu se otevře v prohlížeči, "
+                  "heslo aplikace nikdy nevidí.", "muted", True)
         d.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         card.lay.addWidget(d)
         self.email = QLineEdit()
@@ -2019,35 +2087,55 @@ class LoginPage(Page):
     def change_folder(self):
         d = QFileDialog.getExistingDirectory(self, _p("Vyber složku pro OneDrive"), str(self.ctl.cfg.root))
         if d:
-            self.ctl.cfg["sync_dir"] = d
+            self.ctl.request_reset({"sync_dir": d})
             self.folder.setText(f"Složka: {d}")
 
+    def waiting(self, button):
+        """Čeká se na prohlížeč: tlačítko přihlášení zruší, druhé přihlášení zároveň spustit nejde."""
+        self.wait_btn, self.wait_text = button, button.text()
+        for b in (self.btn, self.web_btn):
+            b.setEnabled(b is button)
+        button.setText("Zrušit přihlášení")
+        self.msg.setText("Dokonči přihlášení v prohlížeči…")
+
     def login(self):
+        if self.wait_btn is not None:
+            self.ctl.cancel_login()
+            return
+        if not self.btn.isEnabled():                        # Enter v poli během ověřování hesla
+            return
         if self.pcloud:
             if not self.email.text().strip() or not self.passw.text():
                 self.msg.setText("Zadej e-mail i heslo.")
                 return
             self.msg.setText("")
             self.btn.setEnabled(False)
+            self.web_btn.setEnabled(False)
             self.ctl.login_pcloud(self.email.text().strip(), self.passw.text(), self.done, self.code.text().strip())
             return
-        cid = self.cid.text().strip() if self.cid.isVisible() else ""
+        cid = self.cid.text().strip()
         if cid and not re.fullmatch(r"[0-9a-fA-F-]{36}", cid):
             self.msg.setText("ID aplikace má tvar GUID (36 znaků).")
             return
-        self.msg.setText("")
-        self.btn.setEnabled(False)
+        self.waiting(self.btn)
         self.ctl.login(cid, self.parent_window(), self.done)
 
     def login_web(self):
-        self.msg.setText("")
+        if self.wait_btn is not None:
+            self.ctl.cancel_login()
+            return
+        self.waiting(self.web_btn)
         self.ctl.login_pcloud_web(self.cid.text().strip() if self.cid.isVisible() else "", self.window(), self.done)
 
     def parent_window(self):
         return self.window()
 
     def done(self, ok, text):
+        if self.wait_btn is not None:
+            self.wait_btn.setText(self.wait_text)
+            self.wait_btn = None
         self.btn.setEnabled(True)
+        self.web_btn.setEnabled(True)
         if not ok and getattr(self.ctl.auth, "need_code", False):
             self.code.setVisible(True)
             self.code.setFocus()
@@ -2065,14 +2153,14 @@ class NavButton(QPushButton):
         self.ic = ic
         self.setObjectName("nav")
         self.setCheckable(True)
-        self.setIconSize(QSize(20, 20))
+        self.setIconSize(QSize(25, 25))
+        self.setMinimumHeight(40)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.toggled.connect(lambda _on: self.paint_icon())
         W.BUS.changed.connect(self.paint_icon)
         self.paint_icon()
 
     def paint_icon(self):
-        self.setIcon(icon(self.ic, "accent" if self.isChecked() else "muted", 20))
+        self.setIcon(W.tile_icon(self.ic, W.service_colors() if self.ic == "home" else W.tile_colors(self.ic)))
 
 
 class Shell(QWidget):
@@ -2086,17 +2174,20 @@ class Shell(QWidget):
         lay.setSpacing(0)
         side = QWidget()
         side.setObjectName("sidebar")
-        side.setFixedWidth(236)
+        side.setFixedWidth(212)
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(14, 18, 14, 14)
-        sl.setSpacing(4)
+        sl.setContentsMargins(13, 18, 13, 12)
+        sl.setSpacing(3)
         brand = QHBoxLayout()
-        brand.setContentsMargins(6, 0, 0, 12)
-        brand.addWidget(RoundIcon("cloud", "accent", 38))
+        brand.setContentsMargins(0, 0, 0, 14)
+        brand.setSpacing(9)
+        logo = label()
+        logo.setPixmap(W.svg_pixmap(W.app_svg(), 38))
+        brand.addWidget(logo)
         bx = QVBoxLayout()
         bx.setSpacing(0)
-        bx.addWidget(label(PNAME, "h2"))
-        bx.addWidget(label("Klient pro Linux", "small"))
+        bx.addWidget(label(APP, "brand"))
+        bx.addWidget(label("synchronizace souborů", "small"))
         brand.addLayout(bx, 1)
         sl.addLayout(brand)
         self.pages = QStackedWidget()
@@ -2112,19 +2203,20 @@ class Shell(QWidget):
                              ("log", "Logy", self.p_log), ("settings", "Nastavení", self.p_set)):
             b = NavButton(ic, text)
             k = len(self.nav)
+            if pg is self.p_set:
+                sl.addStretch(1)
             b.clicked.connect(lambda _c, kk=k: self.show_page(kk))
             sl.addWidget(b)
             self.nav.append(b)
             self.pages.addWidget(pg)
-        sl.addStretch(1)
         st = QHBoxLayout()
-        st.setContentsMargins(8, 0, 0, 0)
+        st.setContentsMargins(4, 8, 0, 0)
         self.dot = Dot("muted")
         self.st_lb = ElideLabel("", "small", Qt.TextElideMode.ElideRight)
         st.addWidget(self.dot)
         st.addWidget(self.st_lb, 1)
         sl.addLayout(st)
-        sl.addWidget(label(f"Verze {VERSION}", "small"))
+        sl.addWidget(label(f"v{VERSION}", "small"))
         lay.addWidget(side)
         lay.addWidget(self.pages, 1)
         ctl.state_changed.connect(self.on_state)
@@ -2132,6 +2224,9 @@ class Shell(QWidget):
         self.on_state(ctl.state)
         self.on_conflicts(ctl.conflicts_count)
         self.show_page(0)
+        for k in range(len(self.nav)):
+            QShortcut(QKeySequence(f"Ctrl+{k + 1}"), self).activated.connect(lambda kk=k: self.show_page(kk))
+        QShortcut(QKeySequence("F5"), self).activated.connect(ctl.sync_now)
 
     def on_conflicts(self, n):
         self.nav[PG_CONF].setText("  Konflikty" + (f" ({n})" if n else ""))
@@ -2154,9 +2249,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.ctl = ctl
         self.setWindowTitle(APP)
-        self.setWindowIcon(ctl.app_icon)
-        self.resize(1120, 760)
-        self.setMinimumSize(920, 620)
+        self.setWindowIcon(W.app_icon())
+        self.resize(1180, 800)
+        self.setMinimumSize(960, 620)
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
         self.login = LoginPage(ctl)

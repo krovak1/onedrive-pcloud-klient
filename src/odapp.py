@@ -20,11 +20,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from odbrand import BRAND  # noqa: E402
 import odpages as P  # noqa: E402  (musí se importovat dřív než QApplication – kvůli WebEngine)
 import odwidgets as W  # noqa: E402
-from odcore import (IS_WIN, AuthError, Config, ConflictStore, Engine, GraphError, NetError,  # noqa: E402
+from odcore import (IS_WIN, AuthError, Config, ConflictStore, Engine, GraphError, NetError, Stopped,  # noqa: E402
                     PROVIDER_NAMES, dolphin_plugin_installed, log as core_log, make_auth, migrate_legacy,
                     setup_logging)
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QRectF, Qt, QThread, QTimer, QUrl, pyqtSignal  # noqa: E402
-from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen, QPixmap  # noqa: E402
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap  # noqa: E402
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon  # noqa: E402
 
@@ -43,8 +43,8 @@ _tray_icons = {}
 
 
 def tray_icon(state):
-    colors = {"idle": "#3ecf6b", "syncing": "#4c8dff", "paused": "#8b94a5", "offline": "#8b94a5",
-              "error": "#ff6363", "noauth": "#ffb43a"}
+    colors = {"idle": "#22c55e", "syncing": "#6366f1", "paused": "#64748b", "offline": "#64748b",
+              "error": "#ef4444", "noauth": "#f59e0b"}
     pc = W.PROVIDER["name"] == "pcloud"
     if (state, pc) in _tray_icons:
         return _tray_icons[(state, pc)]
@@ -53,11 +53,16 @@ def tray_icon(state):
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     cloud = QPainterPath()
+    cloud.setFillRule(Qt.FillRule.WindingFill)
     cloud.addEllipse(4, 24, 28, 28)
     cloud.addEllipse(18, 10, 32, 32)
     cloud.addEllipse(34, 22, 26, 28)
     cloud.addRoundedRect(16, 30, 34, 22, 11, 11)
-    p.fillPath(cloud, QColor("#ff8a2b" if pc else "#2b88d8"))
+    g = QLinearGradient(4, 10, 60, 52)
+    a, b = W.service_colors()                   # OneDrive modrý, pCloud oranžový mrak
+    g.setColorAt(0, QColor(a))
+    g.setColorAt(1, QColor(b))
+    p.fillPath(cloud, g)
     p.setBrush(QColor(colors.get(state, "#8b94a5")))
     p.setPen(QPen(QColor("#11151b"), 3))
     p.drawEllipse(36, 36, 26, 26)
@@ -116,16 +121,41 @@ class Worker(QThread):
     account = pyqtSignal(str)
     schedule = pyqtSignal(float)
     alert = pyqtSignal(str)
+    dirs = pyqtSignal(list)
 
     def __init__(self, cfg, auth):
         super().__init__()
         self.cfg, self.auth = cfg, auth
         self.trigger = threading.Event()
-        self.paused = self.quit_ = self.reset_requested = False
+        self.paused, self.quit_ = bool(cfg["paused"]), False       # pauza platí i po restartu aplikace
+        self.gate = threading.Lock()                # pauza a start průchodu se nesmí minout
+        self.changes = None                         # nové nastavení složek čekající na použití (+ nová kontrola)
         self.engine = None
 
     def wake(self):
         self.trigger.set()
+
+    def interrupt(self):
+        """Přeruší běžící průchod včetně rozběhnutých přenosů. Další začne, až ho smyčka sama povolí."""
+        with self.gate:
+            if self.engine is not None:
+                self.engine.stop.set()
+        self.trigger.set()
+
+    def set_paused(self, on):
+        with self.gate:
+            self.paused = bool(on)
+            if on and self.engine is not None:
+                self.engine.stop.set()
+        self.cfg["paused"] = bool(on)
+        self.trigger.set()
+
+    def request_reset(self, changes=None):
+        """Nová kontrola všech souborů. Změnu složky použije až vlákno synchronizace, nikdy uprostřed průchodu:
+        jinak by nová prázdná složka vypadala jako smazání souborů."""
+        with self.gate:
+            self.changes = {**(self.changes or {}), **(changes or {})}
+        self.interrupt()
 
     def run(self):
         eng = self.engine = Engine(
@@ -134,23 +164,36 @@ class Worker(QThread):
             on_transfer=lambda d: self.transfer.emit(d), on_plan=lambda d: self.plan.emit(d))
         last_q, have_account, offline_told = 0.0, False, False
         while not self.quit_:
-            if self.paused or not self.auth.logged_in():
+            with self.gate:
+                changes, self.changes = self.changes, None
+                blocked = self.paused or not self.auth.logged_in()
+                if not blocked and not self.quit_:
+                    eng.stop.clear()
+            if changes is not None:
+                for k, v in changes.items():
+                    self.cfg[k] = v
+                eng.reset()
+                core_log.info("Spouštím novou kontrolu všech souborů")
+            if blocked:
                 self.state.emit("paused" if self.paused else "noauth")
                 self.schedule.emit(0.0)
                 self.trigger.wait(1)
                 self.trigger.clear()
                 continue
+            wait = max(15, int(self.cfg["interval"]))
             try:
                 self.state.emit("syncing")
-                if self.reset_requested:
-                    self.reset_requested = False
-                    eng.reset()
-                    core_log.info("Spouštím novou kontrolu všech souborů")
+                if eng.check_account:
+                    have_account = False
                 stats = eng.sync_once()
+                if stats["stopped"]:
+                    core_log.info("Synchronizace přerušena")
+                    continue
                 offline_told = False
+                self.dirs.emit(list(eng.dirs))
                 self.cycle.emit(stats)
                 if stats["aborted"]:
-                    self.alert.emit("Synchronizace zastavena kvůli hromadnému mazání. Zkontroluj to a případně povol.")
+                    self.alert.emit(eng.errs.get("") or "Synchronizace zastavena z bezpečnostních důvodů.")
                 elif stats["errors"]:
                     self.alert.emit(f"{stats['errors']} souborů se nepodařilo zpracovat – podrobnosti v Historii.")
                 else:
@@ -166,6 +209,9 @@ class Worker(QThread):
                     except GraphError:
                         pass
                     have_account, last_q = True, time.time()
+                wait = 4 if stats["pending"] else wait
+            except Stopped:
+                continue
             except AuthError as e:
                 core_log.error("Přihlášení: %s", e)
                 self.alert.emit(f"Přihlášení: {e}")
@@ -181,17 +227,14 @@ class Worker(QThread):
                 core_log.exception("Neočekávaná chyba synchronizace")
                 self.alert.emit(f"{type(e).__name__}: {e}")
                 self.state.emit("error")
-            wait = max(15, int(self.cfg["interval"]))
             self.schedule.emit(time.time() + wait)
             self.trigger.wait(wait)
             self.trigger.clear()
 
     def shutdown(self):
         self.quit_ = True
-        if self.engine:
-            self.engine.stop.set()
-        self.trigger.set()
-        self.wait(5000)
+        self.interrupt()
+        return self.wait(6000)
 
 
 # ---------------------------------------------------------------- řadič (sdílený stav pro stránky)
@@ -231,12 +274,11 @@ class Ctl(QObject):
         self.conflicts = ConflictStore(cfg)
         self.conflicts_count = 0
         self.meter = SpeedMeter()
-        self.state = "noauth" if not auth.logged_in() else "syncing"
+        self.state = "noauth" if not auth.logged_in() else "paused" if worker.paused else "syncing"
         self.plan = dict(down=0, up=0, done=0, bytes=0, bytes_done=0)
         self.partial, self.complete = {}, set()
         self.last_cycle, self.next_at = 0.0, 0.0
         self.account, self.alert, self.aborted = "", "", False
-        self.app_icon = tray_icon("idle")
         self.tray = None
         self.last_notice = 0.0
         self.login_thread = None
@@ -258,9 +300,13 @@ class Ctl(QObject):
         self.log_record.emit(lvl, t, msg)
 
     def _state(self, s):
+        if self.worker.paused and s not in ("paused", "noauth"):
+            return                              # opožděná zpráva z právě přerušeného průchodu
         if s != self.state:
             self.state = s
             self.state_changed.emit(s)
+            if s == "noauth":                   # vypršelo přihlášení: okno se přepne na přihlašovací stránku
+                self.auth_changed.emit()
 
     def _plan(self, pl):
         self.plan = pl
@@ -344,27 +390,38 @@ class Ctl(QObject):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.cfg.dir)))
 
     def open_web(self):
-        QDesktopServices.openUrl(QUrl("https://onedrive.live.com"))
+        QDesktopServices.openUrl(QUrl("https://my.pcloud.com/" if self.provider == "pcloud" else "https://onedrive.live.com/"))
 
     def sync_now(self):
-        self.worker.wake()
+        if not self.paused:
+            self.worker.wake()
 
     def toggle_pause(self):
-        self.worker.paused = not self.worker.paused
-        self.worker.wake()
-        self._state("paused" if self.worker.paused else "syncing")
+        self.worker.set_paused(not self.worker.paused)
+        core_log.info("Synchronizace pozastavena" if self.worker.paused else "Synchronizace pokračuje")
+        self._state("noauth" if not self.auth.logged_in() else "paused" if self.worker.paused else "syncing")
 
     def allow_mass(self):
         self.cfg["allow_mass_delete"] = True
         self.worker.wake()
 
-    def request_reset(self):
-        self.worker.reset_requested = True
+    def request_reset(self, changes=None):
+        self.worker.request_reset(changes)
+
+    def logged_in(self):
+        """Společné dokončení každého přihlášení: ověří se, jestli nejde o jiný účet než minule."""
+        if self.worker.engine is not None:
+            self.worker.engine.check_account = True
+        self._alert("")
+        self._state("paused" if self.paused else "syncing")
+        self.auth_changed.emit()
         self.worker.wake()
 
     def logout(self):
         self.auth.logout()
-        self.worker.reset_requested = True
+        self.worker.request_reset()
+        self._alert("")
+        self._account("")
         self._state("noauth")
         self.auth_changed.emit()
 
@@ -430,8 +487,7 @@ class Ctl(QObject):
         def finished(res, err):
             ok = not err
             if ok:
-                self.auth_changed.emit()
-                self.worker.wake()
+                self.logged_in()
             cb(ok, err)
         self.login_thread = P.Task(lambda: self.auth.login(email, password, code))
         self.login_thread.result.connect(finished)
@@ -448,28 +504,29 @@ class Ctl(QObject):
                 return
             ok = P.PCloudWebDialog(self.auth, parent).exec()
             if ok:
-                self.auth_changed.emit()
-                self.worker.wake()
+                self.logged_in()
             cb(bool(ok), "" if ok else "Přihlášení bylo zrušeno.")
             return
 
         def finished(ok, msg):
             if ok:
-                self.auth_changed.emit()
-                self.worker.wake()
+                self.logged_in()
             cb(ok, msg)
         self.login_thread = P.LoginThread(self.auth)
         self.login_thread.url.connect(lambda u: QDesktopServices.openUrl(QUrl(u)))
         self.login_thread.result.connect(finished)
         self.login_thread.start()
 
+    def cancel_login(self):
+        if isinstance(self.login_thread, P.LoginThread):
+            self.login_thread.cancel.set()
+
     def login(self, cid, parent, cb):
         def finished(ok, msg):
             if ok:
-                self.auth_changed.emit()
-                self.worker.wake()
+                self.logged_in()
             cb(ok, msg)
-        if cid:
+        if cid is not None:
             self.cfg["client_id"] = cid
         # výchozí i vlastní ID: systémový prohlížeč + lokální přijímač kódu (http://localhost)
         self.login_thread = P.LoginThread(self.auth)
@@ -562,8 +619,12 @@ def main():
         flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (flags + " --disable-gpu --disable-gpu-compositing").strip()
     app = QApplication(sys.argv)
+    # neošetřená chyba v okně se zapíše do logu; bez toho by PyQt celou aplikaci ukončilo
+    sys.excepthook = lambda t, v, tb: core_log.error("Neočekávaná chyba v okně", exc_info=(t, v, tb))
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName(APP)
+    app.setDesktopFileName(BRAND["cmd"])
+    app.setStyle("Fusion")                      # stejný vzhled na Linuxu i Windows
 
     if show_instance():
         sys.exit(0)
@@ -616,8 +677,15 @@ def main():
     menu.addSeparator()
 
     def quit_app():
-        worker.shutdown()
+        tray.hide()
+        win.hide()
+        ctl.cancel_login()
+        finished = worker.shutdown()
         write_state("noauth", set())
+        if not finished:                        # server neodpovídá: nečekat, rozdělaný stav se příště dožene
+            core_log.warning("Synchronizaci se nepodařilo včas ukončit, zavírám aplikaci")
+            logging.shutdown()
+            os._exit(0)
         app.quit()
     act("Ukončit", quit_app)
     tray.setContextMenu(menu)
@@ -675,18 +743,16 @@ def main():
     watcher.directoryChanged.connect(on_fs)
     watcher.fileChanged.connect(on_fs)
 
-    def rewatch():
-        if watcher.directories():
-            watcher.removePaths(watcher.directories())
-        dirs, n = [str(cfg.root)], 0
-        for dp, dn, _ in os.walk(cfg.root):
-            dn[:] = [d for d in dn if not d.startswith(".")]
-            for d in dn:
-                dirs.append(os.path.join(dp, d))
-                n += 1
-            if n > 4000:
-                break
-        watcher.addPaths(dirs[:4000])
+    def rewatch(rels):
+        """Seznam složek dodá synchronizace z posledního průchodu; mění se jen rozdíly (okno se nezasekává)."""
+        root = str(cfg.root)
+        want = {root} | {os.path.join(root, *d.split("/")) for d in rels[:4000]} if cfg["realtime"] else set()
+        have = {os.path.normpath(d) for d in watcher.directories()}
+        want = {os.path.normpath(d) for d in want}
+        if have - want:
+            watcher.removePaths(list(have - want))
+        if want - have:
+            watcher.addPaths(list(want - have))
 
     def on_state(s):
         cur["state"] = s
@@ -697,14 +763,18 @@ def main():
         wtimer.start()
     ctl.refresh_conflicts()
     ctl.state_changed.connect(on_state)
-    ctl.cycle.connect(lambda _s: rewatch())
-    ctl.realtime_changed.connect(rewatch)
+    worker.dirs.connect(rewatch)
+    ctl.realtime_changed.connect(worker.wake)           # další průchod upraví sledované složky
     on_state(ctl.state)
     worker.start()
+    if ctl.paused and auth.logged_in():
+        ctl.notify(APP, "Synchronizace je pozastavená. Pokračovat můžeš z okna nebo z ikony v liště.")
     if "--background" not in sys.argv or not auth.logged_in():
         win.show()
     app.aboutToQuit.connect(worker.shutdown)
-    sys.exit(app.exec())
+    code = app.exec()
+    logging.shutdown()
+    sys.exit(code)
 
 
 if __name__ == "__main__":

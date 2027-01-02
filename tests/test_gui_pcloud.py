@@ -82,5 +82,56 @@ if P.HAVE_WEB:
     dlg.show()
     pump(0.3)
     dlg.close()
-worker.shutdown()
+
+# --- pozastavení uprostřed přenosu, pokračování, změna složky za běhu
+def until(cond, sec=10):
+    end = time.time() + sec
+    while time.time() < end and not cond():
+        pump(0.05)
+    return cond()
+
+
+ctl.toggle_pause() if ctl.paused else None
+assert until(lambda: ctl.state == "idle"), ctl.state
+states = []
+ctl.state_changed.connect(states.append)
+for k in range(4):
+    F.put_file(f"Pauza/v{k}.bin", os.urandom(6_000_000))
+F.throttle = 0.15
+ctl.sync_now()
+assert until(lambda: ctl.partial), "přenos se nerozběhl"
+t0 = time.time()
+ctl.toggle_pause()
+assert ctl.state == "paused" and odcore.Config(cfg.dir)["paused"] is True
+assert until(lambda: F.inflight == 0, 3), "po pozastavení se stále přenáší"
+print(f"pauza zastavila přenosy za {time.time() - t0:.2f} s")
+got = []
+worker.transfer.connect(got.append)
+del states[:]
+ctl.sync_now()                                  # ani ruční synchronizace nesmí pauzu obejít
+pump(2)
+assert not got and not states and ctl.state == "paused", (len(got), states)
+assert not list((cfg.root / "Pauza").glob("*.bin")) and not find(P.ActivityPage, win)[0].rows
+F.throttle = 0
+for _ in range(7):                              # rychlé přepínání se nesmí zaseknout
+    ctl.toggle_pause()
+    pump(0.03)
+assert not ctl.paused
+assert until(lambda: len(list((cfg.root / "Pauza").glob("*.bin"))) == 4 and ctl.state == "idle"), ctl.state
+files = len(F.files)
+F.put_file("Pauza/dalsi.bin", os.urandom(6_000_000))
+F.throttle = 0.15
+ctl.sync_now()
+until(lambda: ctl.partial)
+ctl.request_reset({"sync_dir": str(TMP / "Jinam")})
+F.throttle = 0
+assert until(lambda: (TMP / "Jinam/Pauza/dalsi.bin").exists() and ctl.state == "idle", 15), ctl.state
+assert len(F.files) == files + 1, "změna složky nesmí nic smazat na serveru"
+for t in W.THEME_NAMES:
+    ctl.set_theme(t)
+    pump(0.05)
+ctl.set_theme("dark")
+assert worker.shutdown(), "vlákno se musí ukončit"
+w2 = odapp.Worker(odcore.Config(cfg.dir), auth)
+assert w2.paused is False
 print("GUI PCLOUD OK ->", TMP)

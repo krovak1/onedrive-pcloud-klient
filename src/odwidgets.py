@@ -1,24 +1,37 @@
 """odwidgets – motiv (tmavý/světlý), ikony kreslené kódem a vlastní widgety. Bez externích souborů."""
-import math
+import os
+import tempfile
+import zlib
+from functools import lru_cache
 
-from PyQt6.QtCore import QEasingCurve, QObject, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, pyqtProperty, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PyQt6.QtCore import QByteArray, QEasingCurve, QObject, QPropertyAnimation, QRectF, Qt, QTimer, pyqtProperty, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPalette, QPen, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+# stejné motivy jako AudioForge a NewsForge
 THEMES = {
-    "dark": dict(bg="#0d1015", side="#11151b", card="#161b22", card2="#1c222b", border="#252b36",
-                 text="#e9edf4", muted="#8b94a5", accent="#4c8dff", accent2="#3a76e6", ok="#3ecf6b",
-                 warn="#ffb43a", err="#ff6363", input="#0f1318", hover="#202733", sel="#1f2a3d"),
-    "light": dict(bg="#f2f4f8", side="#ffffff", card="#ffffff", card2="#f5f7fb", border="#e1e5ed",
-                  text="#19202c", muted="#667185", accent="#2f6fe4", accent2="#2459c2", ok="#1f9d4d",
-                  warn="#c77a00", err="#d93a3a", input="#ffffff", hover="#edf0f6", sel="#e4edff"),
+    "dark": dict(bg="#0d1014", side="#11151a", card="#161b21", card2="#1c222a", border="#262d36", text="#e8ebf0",
+                 muted="#8a94a3", accent="#38bdf8", accent2="#2563eb", ok="#22c55e", warn="#f59e0b", err="#ef4444", hover="#232a33"),
+    "light": dict(bg="#f3f5f8", side="#ffffff", card="#ffffff", card2="#f0f3f6", border="#dde3ea", text="#141a22",
+                  muted="#5f6b7a", accent="#0284c7", accent2="#2563eb", ok="#16a34a", warn="#d97706", err="#dc2626", hover="#e8edf2"),
+    "mussel": dict(bg="#f4f2f8", side="#ece9f4", card="#ffffff", card2="#f4f1f9", border="#ddd7e8", text="#1c1e35",
+                   muted="#6a6782", accent="#3d4a8f", accent2="#7b5aa6", ok="#17876a", warn="#c07812", err="#c0334f", hover="#e8e3f2"),
+    "retro": dict(bg="#1d1d2b", side="#232334", card="#29293d", card2="#323249", border="#45455f", text="#e6e6ef",
+                  muted="#9c9cb6", accent="#2ee62e", accent2="#c9a63a", ok="#2ee62e", warn="#e6b422", err="#ef4444", hover="#3b3b56"),
+    "amber": dict(bg="#12100c", side="#17140f", card="#1f1b14", card2="#28231a", border="#3a3224", text="#f3ead9",
+                  muted="#a89a80", accent="#f59e0b", accent2="#ea580c", ok="#84cc16", warn="#f59e0b", err="#ef4444", hover="#332c20"),
+    "neon": dict(bg="#0e0a18", side="#130d21", card="#1a122c", card2="#221839", border="#33254f", text="#f1ebff",
+                 muted="#9d8fc0", accent="#ec4899", accent2="#8b5cf6", ok="#22d3ee", warn="#fbbf24", err="#f43f5e", hover="#2d2049"),
 }
-# barva služby: pCloud je oranžový, aby se okna a ikony jednotlivých účtů nepletly
-PROVIDER_ACCENT = {"pcloud": {"dark": dict(accent="#ff8a2b", accent2="#e97712", sel="#3a2a1a"),
-                              "light": dict(accent="#e8731a", accent2="#c75f0e", sel="#ffeedd")}}
+THEME_NAMES = {"dark": "Tmavý", "light": "Světlý", "mussel": "Mušle", "retro": "Retro", "amber": "Jantar", "neon": "Neon"}
+# barva služby v tmavém a světlém motivu: OneDrive modrý, pCloud oranžový, aby se okna nepletla
+PROVIDER_ACCENT = {"pcloud": {"dark": dict(accent="#ff9a3c", accent2="#ea580c"),
+                              "light": dict(accent="#e8620c", accent2="#f5851f")}}
 from odbrand import BRAND  # noqa: E402
 PROVIDER = {"name": BRAND["provider"]}
 C = dict(THEMES["dark"])          # aktuální barvy (jeden sdílený slovník)
+C.update(input=C["card2"], sel=C["hover"])
 
 
 def set_provider(name):
@@ -47,7 +60,8 @@ def make_palette():
 def set_theme(name):
     C.clear()
     C.update(THEMES.get(name, THEMES["dark"]))
-    C.update(PROVIDER_ACCENT.get(PROVIDER["name"], {}).get("light" if name == "light" else "dark", {}))
+    C.update(PROVIDER_ACCENT.get(PROVIDER["name"], {}).get(name, {}))
+    C.update(input=C["card2"], sel=C["hover"])
     _icon_cache.clear()
     app = QApplication.instance()
     if app is not None:
@@ -66,167 +80,265 @@ def mix(c1, c2, t):
                   int(a.blue() + (b.blue() - a.blue()) * t))
 
 
+def lighten(color, amt=0.14):
+    return mix(color, "#ffffff", amt).name()
+
+
+def contrast(a, b):
+    def lum(c):
+        c = QColor(c)
+        v = [x / 12.92 if x <= .03928 else ((x + .055) / 1.055) ** 2.4 for x in (c.redF(), c.greenF(), c.blueF())]
+        return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]
+    x, y = sorted((lum(a), lum(b)))
+    return (y + .05) / (x + .05)
+
+
+def on_accent():
+    """Barva textu na zvýrazněném tlačítku, čitelná i na světle zelené."""
+    return "#ffffff" if contrast("#ffffff", mix(C["accent"], C["accent2"], .5)) >= 2.1 else "#0b0f14"
+
+
 MONO = "'JetBrains Mono','Cascadia Mono','DejaVu Sans Mono','Liberation Mono',monospace"
+CHECK = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="COLOR" '
+         'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+ARROW = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.5 6l4.5 4.5L12.5 6" fill="none" stroke="COLOR" '
+         'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+ARROW_R = ARROW.replace("M3.5 6l4.5 4.5L12.5 6", "M6 3.5l4.5 4.5L6 12.5")
+
+
+def _asset(name, svg, color):
+    """Uloží SVG do dočasné složky (pro url() ve stylu) a vrátí hodnotu url(...)."""
+    svg = svg.replace("COLOR", color)
+    d = os.path.join(tempfile.gettempdir(), f"{BRAND['cmd']}-assets-{os.getuid() if hasattr(os, 'getuid') else 'win'}")
+    p = os.path.join(d, f"{name}-{zlib.crc32(svg.encode()):08x}.svg")
+    try:
+        os.makedirs(d, exist_ok=True)
+        if not os.path.exists(p):
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(svg)
+    except OSError:
+        return "none"
+    return 'url("' + p.replace("\\", "/") + '")'
 
 
 def stylesheet():
     c = C
+    fonts = "'Segoe UI Variable Text','Segoe UI'," if os.name == "nt" else ""
+    grad = f"qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {c['accent']}, stop:1 {c['accent2']})"
+    gradh = f"qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {lighten(c['accent'])}, stop:1 {lighten(c['accent2'])})"
     return f"""
-* {{ font-family:'Inter','Noto Sans','Segoe UI','Cantarell','DejaVu Sans',sans-serif; }}
+* {{ font-family:{fonts}'Inter','Noto Sans','Cantarell','DejaVu Sans',sans-serif; }}
 QWidget {{ color:{c['text']}; font-size:13px; }}
-QWidget#root, QWidget#page {{ background:{c['bg']}; }}
+QMainWindow, QWidget#root, QWidget#page {{ background:{c['bg']}; }}
 QScrollArea {{ background:transparent; border:none; }}
 QScrollArea > QWidget > QWidget {{ background:transparent; }}
 QWidget#sidebar {{ background:{c['side']}; border-right:1px solid {c['border']}; }}
 QFrame#card {{ background:{c['card']}; border:1px solid {c['border']}; border-radius:14px; }}
-QFrame#tile {{ background:{c['card']}; border:1px solid {c['border']}; border-radius:12px; }}
+QFrame#tile {{ background:{c['card']}; border:1px solid {c['border']}; border-radius:14px; }}
+QFrame#hero {{ border-radius:18px; border:1px solid {c['border']};
+  background:qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {c['card']}, stop:1 {c['card2']}); }}
 QFrame#banner {{ background:{rgba(c['err'], 28)}; border:1px solid {rgba(c['err'], 90)}; border-radius:12px; }}
 QFrame#bannerw {{ background:{rgba(c['warn'], 28)}; border:1px solid {rgba(c['warn'], 90)}; border-radius:12px; }}
 QFrame#sep {{ background:{c['border']}; max-height:1px; min-height:1px; border:none; }}
 QLabel {{ background:transparent; }}
-QLabel#h1 {{ font-size:22px; font-weight:700; }}
+QLabel#brand {{ font-size:17px; font-weight:700; }}
+QLabel#h1 {{ font-size:26px; font-weight:700; }}
 QLabel#h2 {{ font-size:15px; font-weight:600; }}
+QLabel#state {{ font-size:22px; font-weight:700; }}
 QLabel#big {{ font-size:24px; font-weight:700; }}
 QLabel#muted {{ color:{c['muted']}; }}
 QLabel#small {{ color:{c['muted']}; font-size:12px; }}
-QPushButton {{ background:{c['card2']}; border:1px solid {c['border']}; border-radius:9px; padding:8px 16px; }}
+QLabel#pill {{ background:{rgba(c['accent'], 40)}; color:{c['accent']}; border-radius:10px; padding:3px 10px;
+  font-size:11px; font-weight:700; }}
+QPushButton {{ background:{c['card2']}; border:1px solid {c['border']}; border-radius:9px; padding:8px 16px;
+  font-weight:600; outline:0; }}
 QPushButton:hover {{ background:{c['hover']}; }}
+QPushButton:pressed {{ background:{c['border']}; }}
+QPushButton:focus {{ border-color:{c['accent']}; }}
 QPushButton:disabled {{ color:{c['muted']}; }}
-QPushButton#primary {{ background:{c['accent']}; border:1px solid {c['accent']}; color:#ffffff; font-weight:600; }}
-QPushButton#primary:hover {{ background:{c['accent2']}; }}
-QPushButton#ghost {{ background:transparent; border:1px solid transparent; color:{c['muted']}; }}
-QPushButton#ghost:hover {{ background:{c['hover']}; color:{c['text']}; }}
+QPushButton#primary {{ background:{grad}; border:1px solid transparent; color:{on_accent()}; }}
+QPushButton#primary:hover {{ background:{gradh}; }}
+QPushButton#primary:disabled {{ background:{c['border']}; color:{c['muted']}; }}
+QPushButton#ghost {{ background:transparent; border:1px solid transparent; color:{c['accent']}; padding:6px 10px; }}
+QPushButton#ghost:hover {{ background:{c['hover']}; }}
 QPushButton#danger {{ color:{c['err']}; }}
-QPushButton#nav {{ background:transparent; border:none; border-radius:10px; padding:10px 14px; text-align:left;
-  color:{c['muted']}; font-size:13.5px; }}
+QPushButton#nav {{ background:transparent; border:none; border-left:3px solid transparent; border-radius:10px;
+  padding:6px 12px; text-align:left; color:{c['muted']}; }}
 QPushButton#nav:hover {{ background:{c['hover']}; color:{c['text']}; }}
-QPushButton#nav:checked {{ background:{rgba(c['accent'], 38)}; color:{c['text']}; font-weight:600; }}
-QPushButton#chip {{ background:transparent; border:1px solid {c['border']}; border-radius:15px; padding:5px 14px;
-  color:{c['muted']}; }}
-QPushButton#chip:hover {{ background:{c['hover']}; }}
-QPushButton#chip:checked {{ background:{rgba(c['accent'], 45)}; border-color:{c['accent']}; color:{c['text']}; }}
-QLineEdit, QSpinBox, QComboBox {{ background:{c['input']}; border:1px solid {c['border']}; border-radius:9px;
-  padding:7px 10px; selection-background-color:{c['accent']}; }}
+QPushButton#nav:focus {{ color:{c['text']}; }}
+QPushButton#nav:checked {{ background:{c['hover']}; color:{c['accent']}; border-left:3px solid {c['accent']}; }}
+QPushButton#chip {{ border-radius:14px; padding:5px 13px; color:{c['muted']}; }}
+QPushButton#chip:checked {{ background:{c['accent']}; border-color:{c['accent']}; color:{on_accent()}; }}
+QLineEdit, QSpinBox, QComboBox {{ background:{c['input']}; border:1px solid {c['border']}; border-radius:8px;
+  padding:7px 10px; selection-background-color:{c['accent2']}; selection-color:#ffffff; }}
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border-color:{c['accent']}; }}
-QComboBox::drop-down {{ border:none; width:22px; }}
-QComboBox QAbstractItemView {{ background:{c['card']}; border:1px solid {c['border']}; selection-background-color:{c['accent']};
-  outline:none; padding:4px; }}
+QComboBox::drop-down {{ border:none; width:24px; }}
+QComboBox::down-arrow {{ image:{_asset('arrow', ARROW, c['muted'])}; width:12px; height:12px; }}
+QComboBox QAbstractItemView {{ background:{c['card']}; border:1px solid {c['border']}; selection-background-color:{c['hover']};
+  selection-color:{c['text']}; outline:none; padding:4px; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width:0; }}
-QProgressBar {{ background:{c['input']}; border:none; border-radius:4px; min-height:8px; max-height:8px; text-align:center; }}
-QProgressBar::chunk {{ background:{c['accent']}; border-radius:4px; }}
-QTableView, QListWidget, QTreeWidget {{ background:transparent; border:none; outline:none; alternate-background-color:{rgba(c['card2'], 120)};
-  selection-background-color:{c['sel']}; selection-color:{c['text']}; }}
+QProgressBar {{ background:{c['border']}; border:none; border-radius:4px; min-height:8px; max-height:8px; text-align:center; }}
+QProgressBar::chunk {{ border-radius:4px; background:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {c['accent']}, stop:1 {c['accent2']}); }}
+QTableView, QListWidget, QTreeWidget {{ background:transparent; border:none; outline:none; alternate-background-color:{c['card2']};
+  selection-background-color:{c['sel']}; selection-color:{c['text']}; gridline-color:transparent; }}
 QTableView::item, QTreeWidget::item {{ padding:4px 6px; border:none; }}
-QTableView::item:selected, QTreeWidget::item:selected {{ background:{c['sel']}; }}
+QTreeWidget::item:hover, QListWidget::item:hover {{ background:{c['hover']}; }}
+QTableView::item:selected, QTreeWidget::item:selected, QListWidget::item:selected {{ background:{c['sel']}; color:{c['text']}; }}
+QListWidget::item {{ border-radius:9px; padding:4px; }}
+QTreeView::branch {{ background:transparent; border-image:none; image:none; }}
+QTreeView::branch:has-children:closed {{ image:{_asset('right', ARROW_R, c['muted'])}; }}
+QTreeView::branch:has-children:open {{ image:{_asset('arrow', ARROW, c['muted'])}; }}
+QHeaderView {{ background:transparent; }}
 QHeaderView::section {{ background:transparent; color:{c['muted']}; border:none; border-bottom:1px solid {c['border']};
-  padding:8px 6px; font-weight:600; text-align:left; }}
-QPlainTextEdit#logview {{ background:{c['input']}; border:1px solid {c['border']}; border-radius:10px; padding:8px;
-  font-family:{MONO}; font-size:12px; selection-background-color:{c['accent']}; }}
+  padding:8px 6px; font-weight:600; font-size:12px; text-align:left; }}
+QPlainTextEdit#logview {{ background:{c['card']}; border:1px solid {c['border']}; border-radius:12px; padding:8px;
+  font-family:{MONO}; font-size:12px; selection-background-color:{c['accent2']}; }}
 QScrollBar:vertical {{ background:transparent; width:10px; margin:2px; }}
-QScrollBar::handle:vertical {{ background:{c['border']}; border-radius:4px; min-height:30px; }}
+QScrollBar::handle:vertical {{ background:{c['border']}; border-radius:3px; min-height:30px; }}
 QScrollBar::handle:vertical:hover {{ background:{c['muted']}; }}
 QScrollBar:horizontal {{ background:transparent; height:10px; margin:2px; }}
-QScrollBar::handle:horizontal {{ background:{c['border']}; border-radius:4px; min-width:30px; }}
+QScrollBar::handle:horizontal {{ background:{c['border']}; border-radius:3px; min-width:30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width:0; height:0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background:transparent; }}
 QMenu {{ background:{c['card']}; border:1px solid {c['border']}; border-radius:10px; padding:6px; }}
-QMenu::item {{ padding:7px 22px; border-radius:6px; }}
-QMenu::item:selected {{ background:{c['accent']}; color:#fff; }}
+QMenu::item {{ padding:7px 22px 7px 12px; border-radius:6px; }}
+QMenu::item:selected {{ background:{c['hover']}; }}
+QMenu::item:disabled {{ color:{c['muted']}; }}
 QMenu::separator {{ height:1px; background:{c['border']}; margin:5px 8px; }}
-QToolTip {{ background:{c['card2']}; color:{c['text']}; border:1px solid {c['border']}; padding:5px 8px; }}
-QCheckBox {{ spacing:8px; }}
-QCheckBox::indicator {{ width:17px; height:17px; border-radius:5px; border:1px solid {c['border']}; background:{c['input']}; }}
-QCheckBox::indicator:checked {{ background:{c['accent']}; border-color:{c['accent']}; }}
+QToolTip {{ background:{c['card2']}; color:{c['text']}; border:1px solid {c['border']}; padding:6px; }}
+QCheckBox {{ spacing:9px; }}
+QCheckBox::indicator, QTreeView::indicator {{ width:16px; height:16px; border-radius:5px; border:2px solid {c['muted']}; background:{c['input']}; }}
+QCheckBox::indicator:hover, QTreeView::indicator:hover {{ border-color:{c['accent']}; }}
+QCheckBox::indicator:checked, QTreeView::indicator:checked {{ background:{c['accent']}; border-color:{c['accent']};
+  image:{_asset('check', CHECK, on_accent())}; }}
+QTreeView::indicator:disabled {{ border-color:{c['border']}; background:{c['bg']}; }}
 QRadioButton {{ spacing:8px; }}
 QRadioButton::indicator {{ width:14px; height:14px; border-radius:9px; border:2px solid {c['muted']}; background:{c['input']}; }}
 QRadioButton::indicator:checked {{ border:2px solid {c['accent']};
   background:qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 {c['accent']}, stop:0.5 {c['accent']}, stop:0.56 {c['input']}, stop:1 {c['input']}); }}
-QDialog {{ background:{c['bg']}; }}
+QDialog, QMessageBox {{ background:{c['bg']}; }}
 """
 
 
 # ---------------------------------------------------------------- ikony
+ICONS = {
+    'home': '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
+    'history': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    'log': '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.75" cy="6.5" r=".9"/><circle cx="4.75" cy="12" r=".9"/><circle cx="4.75" cy="17.5" r=".9"/>',
+    'settings': '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+    'folder': '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+    'up': '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    'trash': '<path d="M4 6.5h16M9.5 6.5V4h5v2.5M6 6.5l1 14h10l1-14"/>',
+    'warn': '<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.2h.01"/>',
+    'check': '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    'pause': '<path d="M8 5v14M16 5v14"/>',
+    'play': '<path d="M7 4.5v15l12-7.5z"/>',
+    'refresh': '<path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5"/><path d="M20 3.5v5h-5"/>',
+    'search': '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+    'info': '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.7h.01"/>',
+    'external': '<path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
+    'cloud': '<path d="M7 18.5a4.3 4.3 0 0 1-.6-8.5 6 6 0 0 1 11.6 1.2 3.7 3.7 0 0 1-.6 7.3z"/>',
+    'user': '<circle cx="12" cy="8" r="4"/><path d="M4.500 20c.8-4 3.800-6 7.500-6s6.700 2 7.500 6"/>',
+    'clear': '<path d="M6 6l12 12M18 6 6 18"/>',
+    'palette': '<path d="M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.5-2.1-.6-1.3.1-2.6 1.6-2.6H17a4 4 0 0 0 4-4C21 7 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="11" cy="7.3" r="1"/><circle cx="15.8" cy="8.6" r="1"/>',
+    'file': '<path d="M6 2.5h8.5L19 7v14.5H6z"/><path d="M14 2.5V7h5"/>',
+    'globe': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+    'power': '<path d="M12 3v8"/><path d="M6.5 6.5a7.5 7.5 0 1 0 11 0"/>',
+    'activity': '<path d="M8 19V5M4 9l4-4 4 4"/><path d="M16 5v14M12 15l4 4 4-4"/>',
+    'down': '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    'swap': '<path d="M4 8h16M16 4l4 4-4 4M20 16H4M8 12l-4 4 4 4"/>',
+    'error': '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
+    'copy': '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V5.500A1.500 1.500 0 0 0 14.500 4h-9A1.500 1.500 0 0 0 4 5.500v9A1.500 1.500 0 0 0 5.500 16H8"/>',
+}
+
+
+@lru_cache(maxsize=512)
+def _renderer(name, color, width):
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="{width}" '
+           f'stroke-linecap="round" stroke-linejoin="round">{ICONS.get(name, ICONS["info"])}</svg>')
+    return QSvgRenderer(QByteArray(svg.encode()))
+
+
 def paint_icon(p, name, r, color, width=1.9):
-    """Čárové ikony v souřadnicích 24×24."""
-    p.save()
-    p.translate(r.topLeft())
-    p.scale(r.width() / 24.0, r.height() / 24.0)
-    pen = QPen(QColor(color), width)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    P = QPointF
+    """Čárová ikona (stejná sada jako v AudioForge) do obdélníku r."""
+    _renderer(name, QColor(color).name(), width).render(p, r)
 
-    def poly(*pts):
-        path = QPainterPath(P(*pts[0]))
-        for q in pts[1:]:
-            path.lineTo(P(*q))
-        p.drawPath(path)
 
-    def line(x1, y1, x2, y2):
-        p.drawLine(P(x1, y1), P(x2, y2))
+def service_colors():
+    """Barvy ikony aplikace: OneDrive modrá, pCloud oranžová. Nezávisí na motivu."""
+    return ("#ffb02e", "#ea580c") if PROVIDER["name"] == "pcloud" else ("#38bdf8", "#2563eb")
 
-    if name == "home":
-        for x, y in ((3, 3), (13, 3), (3, 13), (13, 13)):
-            p.drawRoundedRect(QRectF(x, y, 8, 8), 2.2, 2.2)
-    elif name == "activity":
-        line(8, 19, 8, 5); poly((4, 9), (8, 5), (12, 9))
-        line(16, 5, 16, 19); poly((12, 15), (16, 19), (20, 15))
-    elif name == "history":
-        p.drawEllipse(QRectF(3, 3, 18, 18)); poly((12, 7.5), (12, 12), (15.5, 14))
-    elif name == "log":
-        p.drawRoundedRect(QRectF(4, 3, 16, 18), 2.5, 2.5)
-        line(8, 8, 16, 8); line(8, 12, 16, 12); line(8, 16, 13, 16)
-    elif name == "settings":
-        p.drawEllipse(QRectF(8.8, 8.8, 6.4, 6.4)); p.drawEllipse(QRectF(4.5, 4.5, 15, 15))
-        for k in range(8):
-            a = math.radians(k * 45)
-            line(12 + 7.5 * math.cos(a), 12 + 7.5 * math.sin(a), 12 + 10 * math.cos(a), 12 + 10 * math.sin(a))
-    elif name == "folder":
-        poly((3, 6.5), (9, 6.5), (11.5, 9), (21, 9), (21, 19), (3, 19), (3, 6.5))
-    elif name == "down":
-        line(12, 4, 12, 16); poly((7, 11), (12, 16), (17, 11)); line(5, 20, 19, 20)
-    elif name == "up":
-        line(12, 20, 12, 8); poly((7, 13), (12, 8), (17, 13)); line(5, 4, 19, 4)
-    elif name == "trash":
-        p.drawRoundedRect(QRectF(6, 8, 12, 13), 2, 2); line(4, 6, 20, 6)
-        poly((9, 6), (9, 3.5), (15, 3.5), (15, 6)); line(10, 11, 10, 18); line(14, 11, 14, 18)
-    elif name == "swap":
-        line(4, 8, 20, 8); poly((16, 4), (20, 8), (16, 12)); line(20, 16, 4, 16); poly((8, 12), (4, 16), (8, 20))
-    elif name == "warn":
-        poly((12, 3), (22, 20), (2, 20), (12, 3)); line(12, 9.5, 12, 14); p.drawPoint(P(12, 17.2))
-    elif name == "error":
-        p.drawEllipse(QRectF(3, 3, 18, 18)); line(9, 9, 15, 15); line(15, 9, 9, 15)
-    elif name == "check":
-        poly((5, 13), (10, 18), (19, 7))
-    elif name == "pause":
-        line(9, 5, 9, 19); line(15, 5, 15, 19)
-    elif name == "play":
-        poly((8, 5), (19, 12), (8, 19), (8, 5))
-    elif name == "refresh":
-        p.drawArc(QRectF(4, 4, 16, 16), 50 * 16, 270 * 16); poly((18, 2.5), (18.3, 7.8), (13, 8.2))
-    elif name == "search":
-        p.drawEllipse(QRectF(4, 4, 13, 13)); line(15.5, 15.5, 21, 21)
-    elif name == "copy":
-        p.drawRoundedRect(QRectF(8, 8, 12, 12), 2.5, 2.5); poly((16, 8), (16, 5), (5, 5), (5, 16), (8, 16))
-    elif name == "info":
-        p.drawEllipse(QRectF(3, 3, 18, 18)); line(12, 11, 12, 17); p.drawPoint(P(12, 7.6))
-    elif name == "external":
-        poly((10, 5), (4, 5), (4, 20), (19, 20), (19, 14)); poly((14, 4), (20, 4), (20, 10)); line(20, 4, 11, 13)
-    elif name == "cloud":
-        path = QPainterPath(P(18, 10))
-        path.lineTo(16.74, 10)
-        path.arcTo(QRectF(1, 4, 16, 16), 14.5, 255.5)
-        path.lineTo(18, 20)
-        path.arcTo(QRectF(13, 10, 10, 10), 270, 180)
-        path.closeSubpath()
-        p.drawPath(path)
-    elif name == "user":
-        p.drawEllipse(QRectF(8, 3.5, 8, 8)); p.drawArc(QRectF(4, 14, 16, 14), 20 * 16, 140 * 16)
-    elif name == "clear":
-        line(5, 5, 19, 19); line(19, 5, 5, 19)
-    p.restore()
+
+def app_svg(name=None):
+    """Ikona aplikace v řadě Forge: mrak s šipkami synchronizace na kovadlině."""
+    a, b = ("#ffb02e", "#ea580c") if (name or PROVIDER["name"]) == "pcloud" else ("#38bdf8", "#2563eb")
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs>'
+        f'<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{a}"/><stop offset="1" stop-color="{b}"/>'
+        '</linearGradient><linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".30"/>'
+        '<stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient></defs>'
+        '<rect width="128" height="128" rx="30" fill="url(#bg)"/>'
+        '<path d="M0 30A30 30 0 0 1 30 0H98A30 30 0 0 1 128 30V66H0Z" fill="url(#gl)"/>'
+        '<g transform="translate(14 -5) scale(4.15)"><path fill="#ffffff" d="M7 18.5a4.3 4.3 0 0 1-.6-8.5 6 6 0 0 1 11.6 1.2 3.7 3.7 0 0 1-.6 7.3z"/>'
+        f'<path d="M10.100 16.300v-5.600M7.900 12.800l2.200-2.200 2.200 2.200M14.300 10.900v5.600M12.100 14.400l2.200 2.200 2.200-2.200" fill="none" stroke="{b}" '
+        'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g>'
+        '<path fill="#ffffff" d="M12 78H108A4 4 0 0 1 112 82V88C98 88 86 91 82 100V103H90Q98 103 98 110V113H42V110Q42 103 50 103H56V100'
+        'C50 95 40 95 32 92C22 89 15 84 12 78Z"/></svg>')
+
+
+def svg_pixmap(svg, size):
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    QSvgRenderer(QByteArray(svg.encode())).render(p)
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return pm
+
+
+def app_icon():
+    ic = QIcon()
+    for s in (16, 24, 32, 48, 64, 128):
+        ic.addPixmap(svg_pixmap(app_svg(), s))
+    return ic
+
+
+TILES = {"activity": ("#22c55e", "#14b8a6"), "warn": ("#fbbf24", "#f97316"), "history": ("#a855f7", "#6366f1"),
+         "log": ("#14b8a6", "#0ea5e9"), "settings": ("#64748b", "#475569")}
+
+
+def tile_colors(key):
+    """Dvojice barev přechodu pro barevnou dlaždici."""
+    named = {"ok": ("#22c55e", "#0f9f6e"), "warn": ("#fbbf24", "#f97316"), "err": ("#f43f5e", "#dc2626"),
+             "muted": ("#64748b", "#475569"), "move": ("#a855f7", "#6366f1")}
+    if key == "accent":
+        return C["accent"], C["accent2"]
+    return TILES.get(key) or named.get(key) or (key, key)
+
+
+def paint_tile(p, name, r, colors):
+    """Barevná dlaždice s bílým znakem (postranní panel, statistiky, řádky)."""
+    g = QLinearGradient(r.topLeft(), r.bottomRight())
+    g.setColorAt(0, QColor(colors[0]))
+    g.setColorAt(1, QColor(colors[1]))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(g)
+    rad = r.width() * 0.275
+    p.drawRoundedRect(r, rad, rad)
+    m = r.width() * 0.17
+    paint_icon(p, name, r.adjusted(m, m, -m, -m), "#ffffff", 2.0)
+
+
+def tile_icon(name, colors, size=25):
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    paint_tile(p, name, QRectF(0, 0, size * 2, size * 2), colors)
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return QIcon(pm)
 
 
 _icon_cache = {}
@@ -249,9 +361,12 @@ def icon(name, color=None, size=22):
 def kind_style(kind):
     """(ikona, barva, český název) pro druh události."""
     return {"down": ("down", C["accent"], "Staženo"), "up": ("up", C["ok"], "Nahráno"),
-            "del": ("trash", C["muted"], "Smazáno"), "move": ("swap", "#a371f7", "Přesunuto"),
+            "del": ("trash", C["muted"], "Smazáno"), "move": ("swap", "#a855f7", "Přesunuto"),
             "conflict": ("warn", C["warn"], "Konflikt"), "error": ("error", C["err"], "Chyba")
             }.get(kind, ("info", C["muted"], kind))
+
+
+KIND_TILE = {"down": "accent", "up": "ok", "del": "muted", "move": "move", "conflict": "warn", "error": "err"}
 
 
 # ---------------------------------------------------------------- widgety
@@ -489,7 +604,7 @@ class Dot(QWidget):
 
 
 class RoundIcon(QWidget):
-    """Ikona v barevném kroužku (dlaždice se statistikou, řádky aktivity)."""
+    """Barevná dlaždice se znakem (statistiky, řádky aktivity)."""
 
     def __init__(self, name, color, size=36, parent=None):
         super().__init__(parent)
@@ -504,14 +619,52 @@ class RoundIcon(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        c = QColor(C.get(self.color, self.color))
-        bg = QColor(c)
-        bg.setAlpha(36)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(bg)
-        p.drawEllipse(self.rect())
-        s = self.width() * 0.5
-        paint_icon(p, self.name, QRectF((self.width() - s) / 2, (self.height() - s) / 2, s, s), c.name(), 2.0)
+        paint_tile(p, self.name, QRectF(self.rect()), tile_colors(self.color))
+
+
+class PlayButton(QAbstractButton):
+    """Velké kulaté tlačítko pozastavit / pokračovat (jako přehrávání v AudioForge)."""
+
+    def __init__(self, size=60, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.glyph = "pause"
+        BUS.changed.connect(self.update)
+
+    def set_glyph(self, g, tip):
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        if g != self.glyph:
+            self.glyph = g
+            self.update()
+
+    def enterEvent(self, e):
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.update()
+        super().leaveEvent(e)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        a, b = C["accent"], C["accent2"]
+        if not self.isEnabled():
+            a = b = C["border"]
+        elif self.underMouse():
+            a, b = lighten(a), lighten(b)
+        g = QLinearGradient(r.topLeft(), r.bottomRight())
+        g.setColorAt(0, QColor(a))
+        g.setColorAt(1, QColor(b))
+        p.setPen(QPen(QColor(C["text"]), 2) if self.hasFocus() else Qt.PenStyle.NoPen)
+        p.setBrush(g)
+        p.drawEllipse(r)
+        m = self.width() * 0.27
+        fg = on_accent() if self.isEnabled() else C["muted"]
+        paint_icon(p, self.glyph, QRectF(self.rect()).adjusted(m, m, -m, -m), fg, 2.4)
 
 
 def hbox(*widgets, spacing=10, margins=(0, 0, 0, 0), stretch_last=False):

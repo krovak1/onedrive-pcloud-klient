@@ -120,6 +120,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path, q = urllib.parse.unquote(u.path), urllib.parse.parse_qs(u.query)
         n = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(n) if n else b""
+        if len(body) < n:                                   # klient přenos přerušil: neúplný požadavek se zahodí
+            self.close_connection = True
+            return
         base = f"http://127.0.0.1:{self.server.server_address[1]}"
         mb = re.match(r"^/blob/(.+)$", path)
         if mb:                                              # obsah se posílá mimo zámek: umožní souběžná stahování

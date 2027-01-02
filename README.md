@@ -1,12 +1,15 @@
 # OneDrive Klient a pCloud Klient
 
-https://github.com/krovak1/onedrive-klient
+![OneDrive Klient](docs/onedrive-klient.png)
+![pCloud Klient](docs/pcloud-klient.png)
+
+https://github.com/krovak1/onedrive-pcloud-klient
 
 Dvě samostatné aplikace pro Linux (a Windows) se stejným moderním GUI a společným kódem. Každá má vlastní
 program, ikonu (OneDrive modrá, pCloud oranžová), nastavení, historii, logy, balíčky a plugin pro Dolphin;
 můžeš nainstalovat jen jednu nebo obě a běží nezávisle.
 
-- **OneDrive Klient** – vlastní OAuth2 přihlášení (PKCE, přímo v okně aplikace) a obousměrná synchronizace přes Microsoft Graph.
+- **OneDrive Klient** – vlastní OAuth2 přihlášení (PKCE, v prohlížeči) a obousměrná synchronizace přes Microsoft Graph.
 - **pCloud Klient** – přihlášení e-mailem a heslem nebo přes web pCloudu a obousměrná synchronizace přes API pCloudu.
 
 Nepotřebují žádný externí engine.
@@ -15,7 +18,8 @@ Verze: viz soubor `VERSION`. Licence: MIT (`LICENSE`).
 
 ## Co umí
 
-- přihlášení jménem a heslem na stránce Microsoftu přímo v okně aplikace (bez registrace aplikace)
+- přihlášení na stránce Microsoftu v prohlížeči (bez vlastní registrace aplikace)
+- okamžité pozastavení, které přeruší i rozběhnuté přenosy a platí i po restartu
 - obousměrná synchronizace: stahování, nahrávání, mazání, přesuny, velké soubory po částech
 - konflikty: obě verze zůstanou (lokální se uloží jako „… (konflikt datum)“)
 - paralelní přenosy a omezení rychlosti stahování a nahrávání
@@ -23,7 +27,7 @@ Verze: viz soubor `VERSION`. Licence: MIT (`LICENSE`).
 - okno pro řešení konfliktů: ponechat verzi, porovnat vedle sebe a sloučit textové verze
 - ochrana proti hromadnému mazání (víc než 25 položek a 30 %) – synchronizace se zastaví a ptá se
 - výběr složek (selektivní sync), okamžitá reakce na lokální změny, ikona v liště
-- GUI: Přehled, Průběh přenosů, Historie (trvalá, export CSV), Logy, Nastavení, tmavý i světlý motiv
+- GUI: Přehled, Průběh přenosů, Historie (trvalá, export CSV), Logy, Nastavení, šest motivů stejných jako v AudioForge a NewsForge
 - Linux/KDE: volitelně overlay ikony stavu (plugin) a menu „Sdílený odkaz“ v Dolphinu – aplikace funguje i bez pluginu
 
 ## pCloud Klient
@@ -83,13 +87,13 @@ sudo apt install ./dist/pcloud-klient_*_all.deb             # Kubuntu / KDE neon
 onedrive-klient        # nebo pcloud-klient
 ```
 
-Bez instalace ze zdrojů (potřebuje `python3-pyqt6` a `python3-pyqt6-webengine`):
+Bez instalace ze zdrojů (potřebuje `python3-pyqt6`, QtSvg a `python3-pyqt6-webengine`):
 
 ```bash
 bash run-from-source.sh
 ```
 
-Při prvním spuštění klikni na **Přihlásit se**, v okně napiš jméno a heslo k Microsoft účtu a hotovo.
+Při prvním spuštění klikni na **Přihlásit se**, v prohlížeči se přihlas k Microsoft účtu a hotovo.
 Přihlášení se ukládá, znovu se přihlašuješ jen při změně hesla, odvolání přístupu nebo po 90 dnech nečinnosti.
 
 ## Sestavení balíčků

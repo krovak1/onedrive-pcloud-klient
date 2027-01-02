@@ -1,5 +1,33 @@
 # Změny
 
+## 5.0.0 (2027-01-02)
+
+**Pozastavení**
+- Pozastavení opravdu zastaví synchronizaci, a to hned, i uprostřed stahování nebo nahrávání velkého souboru. Dřív se pauza projevila až po dokončení celého průchodu.
+- Pauza platí i po restartu aplikace a nejde obejít ruční synchronizací. Po pokračování se nedokončené soubory přenesou znovu.
+
+**Ochrana souborů**
+- Soubory na serveru s dočasným názvem (`*.tmp`, `Thumbs.db`, `desktop.ini`…) nebo s nepovolenými znaky se po stažení mazaly ze serveru. Teď zůstávají.
+- Odpojený disk nebo prázdná složka už nevypadá jako smazání všech souborů. Dřív ochrana fungovala až od 26 položek.
+- Nečitelná složka, chyba stahování po konfliktu nebo přerušený průchod nevedou ke smazání na serveru.
+- Změna složky nebo výběru složek se použije až po zastavení běžícího průchodu.
+- Přihlášení k jinému účtu začne s čistým seznamem souborů.
+- Shoda souborů se u OneDrive ověřuje podle obsahu (quickXorHash), ne jen podle velikosti.
+
+**Další opravy**
+- Změna omezení rychlosti během synchronizace způsobila chybu (nekonečné volání).
+- Stejná změna na obou stranách nebo výpadek sítě uprostřed nahrávání nevytváří falešné konflikty.
+- Odmítnutí jednoho souboru serverem nezastaví celou synchronizaci jako „bez připojení“.
+- Soubory s časem změny v budoucnosti se nahrají.
+- pCloud: „Otevřít na webu“ vytvářelo veřejný odkaz, teď otevře správce souborů. Tlačítko webu vede na pCloud, ne na OneDrive.
+- Po vypršení přihlášení se okno přepne na přihlašovací stránku. Čekání na prohlížeč jde zrušit.
+- Stejná chyba se nezapisuje do historie každou minutu, okno se u velkých složek nezasekává a neošetřená chyba aplikaci neukončí.
+- Windows: nastavení se ukládá v UTF-8 a nepovolené názvy zůstanou jen na serveru.
+
+**Vzhled**
+- Nový vzhled podle AudioForge a NewsForge: barevné dlaždice, přechody, velké tlačítko pozastavit / pokračovat a šest motivů (Tmavý, Světlý, Mušle, Retro, Jantar, Neon).
+- Nové ikony: OneDrive Klient modrá, pCloud Klient oranžová.
+
 ## 4.1.6 (2026-12-03)
 
 - OneDrive: scope `Sites.ReadWrite.All` odebrán (vyžaduje souhlas správce a aplikace ho nepoužívá); odpovídá oprávněním vlastní registrace v Microsoft Entra.

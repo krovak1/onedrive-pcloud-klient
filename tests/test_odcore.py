@@ -571,5 +571,231 @@ def t_local_edit_during_download_becomes_conflict():
     assert len(copies) == 1 and copies[0].read_text() == "moje lokální úprava během stahování"
 
 
+# ---------------------------------------------------------------- pozastavení a ochrana souborů (5.0.0)
+def wait_for(cond, sec=8):
+    end = time.time() + sec
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+@test
+def t_stop_interrupts_running_downloads_and_resume_finishes():
+    for k in range(4):
+        F.put_file(f"Pz/d{k}.bin", os.urandom(6_000_000))
+    cfg, auth, _ = isolated("pz", "Pz")
+    seen = []
+    eng = Engine(cfg, auth, on_transfer=seen.append)
+    F.throttle, res = 0.2, {}                               # každý soubor by se stahoval přes 4 s
+    try:
+        th = threading.Thread(target=lambda: res.update(s=eng.sync_once()))
+        th.start()
+        assert wait_for(lambda: len(seen) >= 4)
+        t0 = time.time()
+        eng.stop.set()
+        th.join(3)
+        assert not th.is_alive() and time.time() - t0 < 1.5, time.time() - t0
+        assert res["s"]["stopped"] and res["s"]["down"] == 0 and res["s"]["errors"] == 0, res
+        n = len(seen)
+        time.sleep(0.5)
+        assert len(seen) == n, "po pozastavení se nesmí nic přenášet"
+        assert not list((cfg.root / "Pz").glob("*.odtmp"))
+    finally:
+        F.throttle = 0
+    eng.stop.clear()
+    s = eng.sync_once()
+    assert s["down"] == 4 and s["errors"] == s["deleted"] == s["conflicts"] == 0, s
+
+
+@test
+def t_stop_interrupts_upload():
+    cfg, auth, _ = isolated("pzup", "PzUp")
+    seen = []
+    eng = Engine(cfg, auth, on_transfer=seen.append)
+    eng.sync_once()
+    lw(cfg, "PzUp/velky.bin", os.urandom(3_000_000))
+    cfg["limit_up"], res = 300, {}                          # 3 MB rychlostí 300 kB/s = 10 s
+    th = threading.Thread(target=lambda: res.update(s=eng.sync_once()))
+    th.start()
+    assert wait_for(lambda: len(seen) >= 2)
+    t0 = time.time()
+    eng.stop.set()
+    th.join(3)
+    assert not th.is_alive() and time.time() - t0 < 1.5
+    assert res["s"]["stopped"] and F.find("PzUp/velky.bin") is None
+    eng.stop.clear()
+    cfg["limit_up"] = 0
+    s = eng.sync_once()
+    assert s["up"] == 1 and len(F.find("PzUp/velky.bin")["data"]) == 3_000_000, s
+
+
+@test
+def t_stop_never_deletes_on_server():
+    F.put_file("PzMv/a.txt", b"a")
+    cfg, auth, eng = isolated("pzmv", "PzMv")
+    eng.sync_once()
+    F.touch(F.find("PzMv/a.txt")["id"], name="b.txt")
+    orig = eng._apply_remote
+
+    def stop_after(*a, **k):
+        r = orig(*a, **k)
+        eng.stop.set()
+        return r
+    eng._apply_remote = stop_after
+    (cfg.root / "PzMv/a.txt").unlink()
+    assert eng.sync_once()["stopped"]
+    assert F.find("PzMv/b.txt") is not None
+
+
+@test
+def t_speed_limit_can_change_while_running():
+    cfg, auth, eng = env("limlive")
+    cfg["limit_down"] = 50
+    eng.apply_limits()                                      # dřív nekonečná rekurze a pád
+    assert eng.lim_down.rate == 50 * 1024
+
+
+@test
+def t_server_files_with_ignored_or_bad_names_are_kept():
+    F.put_file("Ign/rozdelano.tmp", b"1")
+    F.put_file("Ign/Thumbs.db", b"2")
+    F.put_file("Ign/mezera .txt ", b"3")
+    cfg, auth, eng = isolated("ign", "Ign")
+    for _ in range(3):
+        s = eng.sync_once()
+        assert s["deleted"] == 0, s
+    assert all(F.find("Ign/" + n) for n in ("rozdelano.tmp", "Thumbs.db", "mezera .txt ")), "smazáno na serveru!"
+
+
+@test
+def t_missing_or_empty_root_deletes_nothing():
+    for n in "abc":
+        F.put_file(f"Root/{n}.txt", n.encode())
+    for name, wreck in (("root1", lambda r: shutil.rmtree(r)), ("root2", lambda r: [shutil.rmtree(x) for x in r.iterdir()])):
+        cfg, auth, eng = isolated(name, "Root")
+        eng.sync_once()
+        wreck(cfg.root)
+        s = eng.sync_once()
+        assert s["aborted"] and s["deleted"] == 0 and F.find("Root/a.txt"), s
+        eng.reset()                                         # „Znovu zkontrolovat všechny soubory“ je stáhne zpátky
+        s = eng.sync_once()
+        assert s["down"] == 3 and (cfg.root / "Root/a.txt").exists(), s
+
+
+@test
+def t_failed_download_after_conflict_does_not_delete_on_server():
+    F.put_file("Fd/x.txt", b"puvodni")
+    cfg, auth, eng = isolated("fd", "Fd")
+    eng.sync_once()
+    lw(cfg, "Fd/x.txt", "moje zmena")
+    F.touch(F.find("Fd/x.txt")["id"], data=b"zmena serveru")
+    real = eng.g.download
+    eng.g.download = lambda *a, **k: (_ for _ in ()).throw(odcore.GraphError(403, "zakázáno"))
+    s = eng.sync_once()
+    assert s["errors"] == 1 and F.find("Fd/x.txt") is not None, s
+    eng.g.download = real
+    s = eng.sync_once()
+    assert s["errors"] == 0 and lr(cfg, "Fd/x.txt") == "zmena serveru", s
+    n = eng.db.execute("SELECT count(*) FROM history WHERE kind='error'").fetchone()[0]
+    assert n == 1, n
+
+
+@test
+def t_download_refused_is_file_error_not_offline():
+    F.put_file("Ref/ok.txt", b"ok")
+    F.put_file("Ref/zle.txt", b"zle")
+    cfg, auth, eng = isolated("ref", "Ref")
+    bad, real = F.find("Ref/zle.txt")["id"], odcore.stream_to
+
+    def fake(url, *a, **k):
+        return real(url.replace("/blob/" + bad, "/v1.0/neexistuje") if url.endswith(bad) else url, *a, **k)
+    odcore.stream_to = fake
+    try:
+        s = eng.sync_once()
+    finally:
+        odcore.stream_to = real
+    assert s["down"] == 1 and s["errors"] == 1 and lr(cfg, "Ref/ok.txt") == "ok", s
+
+
+@test
+def t_same_change_on_both_sides_is_not_conflict():
+    F.put_file("Sm/x.txt", b"1")
+    cfg, auth, eng = isolated("same", "Sm")
+    eng.sync_once()
+    lw(cfg, "Sm/x.txt", "stejne")
+    F.touch(F.find("Sm/x.txt")["id"], data=b"stejne")
+    s = eng.sync_once()
+    assert s["conflicts"] == s["up"] == s["down"] == 0, s
+
+
+@test
+def t_quickxorhash():
+    p = TMP / "qx"
+    for data, want in ((b"", "AAAAAAAAAAAAAAAAAAAAAAAAAAA="), (base64.b64decode("Sg=="), "SgAAAAAAAAAAAAAAAQAAAAAAAAA="),
+                       (base64.b64decode("tbQ="), "taAFAAAAAAAAAAAAAgAAAAAAAAA=")):
+        p.write_bytes(data)
+        assert odcore.quickxor_file(p) == want, (data, odcore.quickxor_file(p))
+    data = os.urandom(160 * 6554 + 777)                     # přes hranici bloku, proti přímočarému výpočtu
+    p.write_bytes(data)
+    h = 0
+    for k, b in enumerate(data):
+        h ^= b << (k * 11 % 160)
+    h = (h & ((1 << 160) - 1)) ^ (h >> 160) ^ (len(data) << 96)
+    assert odcore.quickxor_file(p) == base64.b64encode(h.to_bytes(20, "little")).decode()
+    it = {"size": len(data), "sha1": None, "rhash": odcore.quickxor_file(p)}
+    _, _, eng = env("qx2")
+    assert eng._same_content("x", p, it)
+    p.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))        # stejná velikost, jiný obsah
+    assert not eng._same_content("x", p, it)
+
+
+@test
+def t_future_mtime_and_freshly_written_file():
+    cfg, auth, eng = isolated("fut", "Fut")
+    eng.sync_once()
+    lw(cfg, "Fut/zitra.txt", "x", age=-86400)
+    lw(cfg, "Fut/ted.txt", "y", age=0)
+    s = eng.sync_once()
+    assert F.find("Fut/zitra.txt") and not F.find("Fut/ted.txt") and s["pending"], s
+
+
+@test
+def t_other_account_starts_clean():
+    F.put_file("Acc/a.txt", b"a")
+    cfg, auth, eng = isolated("acc", "Acc")
+    eng.sync_once()
+    eng.setmeta("account", "jiny-ucet")
+    eng.check_account = True
+    s = eng.sync_once()
+    assert s["deleted"] == s["conflicts"] == s["errors"] == 0 and F.find("Acc/a.txt") and eng.getmeta("account") == "root", s
+
+
+@test
+def t_windows_unstorable_names_stay_on_server():
+    F.put_file("Wn/con:x.txt", b"1")
+    cfg, auth, eng = isolated("wn", "Wn")
+    odcore.IS_WIN = True
+    try:
+        for _ in range(2):
+            s = eng.sync_once()
+            assert s["errors"] == s["deleted"] == 0, s
+    finally:
+        odcore.IS_WIN = sys.platform == "win32"
+    assert F.find("Wn/con:x.txt") and not (cfg.root / "Wn/con:x.txt").exists()
+
+
+@test
+def t_config_keeps_czech_and_survives_corruption():
+    cfg = Config(TMP / "cf" / "conf")
+    cfg["sync_dir"] = "/home/marek/Žluťoučký 日本"
+    assert Config(cfg.dir)["sync_dir"] == cfg["sync_dir"]
+    cfg.file.write_bytes(json.dumps({"sync_dir": "C:/Příliš"}, ensure_ascii=False).encode("cp1250"))
+    assert Config(cfg.dir)["sync_dir"] == "C:/Příliš"
+    cfg.file.write_text("{rozbité")
+    assert Config(cfg.dir)["interval"] == 60 and list(cfg.dir.glob("*.poskozeny.json"))
+
+
 print(f"\nVŠECH {len(passed)} TESTŮ PROŠLO")
 shutil.rmtree(TMP, ignore_errors=True)

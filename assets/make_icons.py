@@ -2,34 +2,27 @@
 import os, sys
 from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QColor, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QGuiApplication, QImage, QPainter
 app = QGuiApplication(sys.argv)
 here = Path(__file__).parent
-def draw(name, c1, c2, c3):
-    S = 512
-    img = QImage(S, S, QImage.Format.Format_ARGB32)
+sys.path.insert(0, str(here.parent / "src"))
+import odwidgets as W  # noqa: E402
+
+
+def draw(name, provider):
+    """Ikona je nakreslená jednou v src/odwidgets.py (app_svg); odsud se ukládá pro balíčky."""
+    from PyQt6.QtCore import QByteArray
+    from PyQt6.QtSvg import QSvgRenderer
+    svg = W.app_svg(provider)
+    (here / f"{name}.svg").write_text(svg + "\n", encoding="utf-8")
+    img = QImage(512, 512, QImage.Format.Format_ARGB32)
     img.fill(Qt.GlobalColor.transparent)
     p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    g = QLinearGradient(0, 0, S, S)
-    g.setColorAt(0, QColor(c1)); g.setColorAt(1, QColor(c2))
-    p.setPen(Qt.PenStyle.NoPen); p.setBrush(g)
-    p.drawRoundedRect(QRectF(16, 16, S - 32, S - 32), 110, 110)
-    c = QPainterPath()
-    c.setFillRule(Qt.FillRule.WindingFill)
-    k = S / 24.0
-    c.addEllipse(QRectF(2.2 * k, 11 * k, 9 * k, 9 * k)); c.addEllipse(QRectF(6.5 * k, 4.5 * k, 11.5 * k, 11.5 * k))
-    c.addEllipse(QRectF(12.5 * k, 9 * k, 9.5 * k, 11 * k)); c.addRoundedRect(QRectF(6 * k, 12 * k, 12 * k, 8 * k), 4 * k, 4 * k)
-    p.setBrush(QColor("white")); p.drawPath(c)
-    pen = QPen(QColor(c3), 20); pen.setCapStyle(Qt.PenCapStyle.RoundCap); pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen); p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawLine(int(12 * k), int(17.8 * k), int(12 * k), int(11.8 * k))
-    p.drawPolyline([__import__("PyQt6.QtCore", fromlist=["QPointF"]).QPointF(a, b) for a, b in
-                    ((9.2 * k, 14.4 * k), (12 * k, 11.6 * k), (14.8 * k, 14.4 * k))])
+    QSvgRenderer(QByteArray(svg.encode())).render(p)
     p.end()
     img.save(str(here / f"{name}.png"))
-
 
 
 def write_ico(png_path, ico_path, sizes=(16, 24, 32, 48, 64, 128, 256)):
@@ -59,9 +52,8 @@ def write_ico(png_path, ico_path, sizes=(16, 24, 32, 48, 64, 128, 256)):
     Path(ico_path).write_bytes(bytes(out))
 
 
-BRANDS = (("onedrive-klient", "#4c8dff", "#2459c2", "#2f6fe4"), ("pcloud-klient", "#ff8a2b", "#d9680f", "#e8731a"))
-for name, c1, c2, c3 in BRANDS:
-    draw(name, c1, c2, c3)
+for name, provider in (("onedrive-klient", "onedrive"), ("pcloud-klient", "pcloud")):
+    draw(name, provider)
     try:
         write_ico(here / f"{name}.png", here / f"{name}.ico")
     except ImportError:

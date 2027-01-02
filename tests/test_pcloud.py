@@ -301,6 +301,7 @@ def t_client_helpers_share_links_folders_and_quota():
     assert "Docs" in cl.child_folders("") and cl.child_folders("Docs") == sorted(cl.child_folders("Docs"), key=str.lower)
     fid = "f" + str(F.find("Docs/a2.txt" if F.find("Docs/a2.txt") else "Docs/umisteno.txt")["id"])
     assert cl.share_link(fid).startswith("https://") and cl.web_url(fid)
+    assert "my.pcloud.com" in cl.web_url(fid), "otevření na webu nesmí vytvářet veřejný odkaz"
     assert cl.by_path("Docs/umisteno.txt")["id"] == fid and cl.by_path("Docs/neexistuje.txt") is None
     assert cl.sha1_of(fid)
 

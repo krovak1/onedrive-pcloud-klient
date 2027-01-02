@@ -169,6 +169,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         n = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(n) if n else b""
+        if len(body) < n:                                   # klient přenos přerušil: neúplný požadavek se zahodí
+            self.close_connection = True
+            return
         ctype = self.headers.get("Content-Type", "")
         m = re.match(r"^/dl/(\d+)$", path)
         if m:
